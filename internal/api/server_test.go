@@ -435,3 +435,33 @@ func TestParseRealOnyxAminoJSONLeaderboard(t *testing.T) {
 		t.Fatalf("unexpected decoded row: %+v", r)
 	}
 }
+
+func TestAdminSeedMatchAuthAndExecution(t *testing.T) {
+	srv, _, bundle := newTestServer(t, 0)
+	seats := []string{bundle.Roster[0].ID, bundle.Roster[1].ID, bundle.Roster[2].ID, bundle.Roster[3].ID}
+	payload, _ := json.Marshal(map[string]any{
+		"mode":         "chaos",
+		"seatAgentIds": seats,
+		"featured":     true,
+	})
+
+	// Unauthorized request rejected with 401
+	unauth := httptest.NewRequest(http.MethodPost, "/admin/seed-match", bytes.NewReader(payload))
+	unauth.RemoteAddr = "127.0.0.1:41001"
+	urec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(urec, unauth)
+	if urec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on unauthorized admin seed, got %d", urec.Code)
+	}
+
+	// Authorized localhost request succeeds (201)
+	auth := httptest.NewRequest(http.MethodPost, "/admin/seed-match", bytes.NewReader(payload))
+	auth.RemoteAddr = "127.0.0.1:41002"
+	auth.Header.Set("X-Admin-Token", "super-admin-token-xyz")
+	arec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(arec, auth)
+	if arec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 on authorized admin seed, got %d: %s", arec.Code, arec.Body.String())
+	}
+}
+

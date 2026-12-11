@@ -1,0 +1,8 @@
+[Unit]
+Description=Nightly WAL-safe SQLite backup for Imposter Inn
+
+[Service]
+Type=oneshot
+User=imposterinn
+Group=imposterinn
+ExecStart=/opt/imposterinn/scripts/backup_db.sh /var/lib/imposterinn/imposterinn.sqlite /var/backups/imposterinn

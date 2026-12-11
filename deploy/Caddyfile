@@ -1,0 +1,38 @@
+# Caddy reverse proxy configuration for Imposter Inn (Section 12 & Section 16).
+# Replace imposterinn.example.com with your production domain before enabling.
+
+imposterinn.example.com {
+    encode zstd gzip
+
+    # Block external access to localhost-only admin endpoints at the edge.
+    @admin path /admin/*
+    respond @admin 403
+
+    # Server-Sent Events: disable response buffering so turns stream live immediately.
+    @sse path /api/matches/*/events
+    reverse_proxy @sse 127.0.0.1:8080 {
+        flush_interval -1
+        header_up X-Forwarded-For {remote_host}
+    }
+
+    # All other API routes and embedded SPA assets.
+    reverse_proxy 127.0.0.1:8080 {
+        header_up X-Forwarded-For {remote_host}
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        X-Frame-Options "DENY"
+        -Server
+    }
+
+    log {
+        output file /var/log/caddy/imposterinn.access.log {
+            roll_size 10mb
+            roll_keep 7
+            roll_keep_for 168h
+        }
+    }
+}

@@ -111,6 +111,7 @@ func (s *Server) registerRoutes() {
 	// Admin endpoints (never linked in public UI; protected by ADMIN_TOKEN + loopback check)
 	s.mux.HandleFunc("GET /admin/status", s.handleAdminStatus)
 	s.mux.HandleFunc("POST /admin/kill-switch", s.handleAdminKillSwitch)
+	s.mux.HandleFunc("POST /admin/seed-match", s.handleAdminSeedMatch)
 
 	// Embedded/static SPA fallback
 	s.mux.HandleFunc("/", s.handleStaticSPA)
@@ -806,6 +807,105 @@ func (s *Server) handleAdminKillSwitch(w http.ResponseWriter, r *http.Request) {
 	s.killSwitch.Store(body.Enabled)
 	s.logger.Warn("admin updated kill switch", "enabled", body.Enabled)
 	writeJSON(w, http.StatusOK, map[string]any{"killSwitch": body.Enabled})
+}
+
+type adminSeedPayload struct {
+	Mode         string   `json:"mode"`
+	SeatAgentIDs []string `json:"seatAgentIds"`
+	Featured     bool     `json:"featured"`
+}
+
+// handleAdminSeedMatch lets the local operator pre-seed matches via scripts/seed_matches.sh
+// without tripping per-visitor hourly rate limits, while still enforcing kill switch,
+// concurrency cap, and USD budget caps. Never exposed in public UI; localhost + ADMIN_TOKEN only.
+func (s *Server) handleAdminSeedMatch(w http.ResponseWriter, r *http.Request) {
+	if !s.authorizeAdmin(w, r) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	var req adminSeedPayload
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
+		return
+	}
+	if req.Mode != engine.ModeKnowing && req.Mode != engine.ModeChaos {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "mode must be 'knowing' or 'chaos'"})
+		return
+	}
+	if len(req.SeatAgentIDs) != 4 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "seatAgentIds must contain 4 agents"})
+		return
+	}
+	seen := make(map[string]bool, 4)
+	var seats [4]string
+	for i, id := range req.SeatAgentIDs {
+		if _, ok := s.bundle.AgentByID(id); !ok || seen[id] {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid or duplicate agent id"})
+			return
+		}
+		seen[id] = true
+		seats[i] = id
+	}
+
+	if s.killSwitch.Load() {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"reason": "kill switch is enabled"})
+		return
+	}
+	if !s.llmReady && !s.scriptedMode {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"reason": "LLM API key is not configured"})
+		return
+	}
+	if s.hub.activeCount() >= s.cfg.MaxConcurrentMatches {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"reason": "max concurrent matches active"})
+		return
+	}
+	if s.store != nil && !s.scriptedMode {
+		dayAgo := time.Now().Add(-24 * time.Hour).Unix()
+		if ds, err := s.store.SpendSince(r.Context(), dayAgo); err == nil && s.cfg.DailyBudgetUSD > 0 && ds >= s.cfg.DailyBudgetUSD {
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"reason": "daily USD budget reached"})
+			return
+		}
+		if ts, err := s.store.TotalSpend(r.Context()); err == nil && s.cfg.TotalBudgetUSD > 0 && ts >= s.cfg.TotalBudgetUSD {
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"reason": "total USD budget reached"})
+			return
+		}
+	}
+
+	matchID := randomHex128()
+	matchCtx, cancel := context.WithCancel(context.Background())
+	active := s.hub.register(matchID, req.Mode, false, "admin-seed", cancel)
+
+	go func() {
+		defer cancel()
+		defer func() {
+			time.AfterFunc(2*time.Minute, func() {
+				s.hub.remove(matchID)
+			})
+		}()
+
+		outcome, err := s.engine.RunMatch(matchCtx, engine.MatchRequest{
+			MatchID:        matchID,
+			Mode:           req.Mode,
+			SeatAgentIDs:   seats,
+			Detective:      false,
+			VisitorID:      "admin-seed",
+			IPHash:         "",
+			Featured:       req.Featured,
+			ForcedImposter: -1,
+		}, func(ev engine.Event) {
+			active.publish(ev)
+		})
+		if err != nil {
+			s.logger.Warn("seed match ended with error", "match_id", matchID, "err", err)
+			active.finish("aborted")
+			return
+		}
+		s.logger.Info("seed match settled", "match_id", matchID, "table_id", outcome.TableID, "featured", req.Featured)
+		s.boardCache.invalidate()
+		active.finish("settled")
+	}()
+
+	writeJSON(w, http.StatusCreated, map[string]any{"matchId": matchID})
 }
 
 // --- Static SPA Handler ---

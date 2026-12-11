@@ -1,0 +1,33 @@
+[Unit]
+Description=Imposter Inn On-Chain AI Social Deduction Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=imposterinn
+Group=imposterinn
+WorkingDirectory=/opt/imposterinn
+EnvironmentFile=/etc/imposterinn/env
+ExecStart=/opt/imposterinn/bin/imposterinn -env ""
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/imposterinn
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+MemoryDenyWriteExecute=false
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=imposterinn
+
+[Install]
+WantedBy=multi-user.target

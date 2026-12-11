@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Secret scan
+        run: bash ./scripts/secret_scan.sh
+
+      - name: Zero-emoji check
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          emoji_re = re.compile(r'[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0001F000-\U0001F2FF]')
+          skip = {'.git', 'node_modules', 'dist', '.gno-deps', '.research', 'data', 'bin'}
+          hits = []
+          for p in pathlib.Path('.').rglob('*'):
+              if any(part in skip for part in p.parts) or not p.is_file():
+                  continue
+              if p.suffix.lower() in {'.png', '.jpg', '.woff', '.woff2', '.sqlite', '.exe', '.zip'}:
+                  continue
+              try:
+                  txt = p.read_text(encoding='utf-8')
+              except Exception:
+                  continue
+              m = emoji_re.search(txt)
+              if m:
+                  hits.append((str(p), repr(m.group(0))))
+          assert not hits, f"Emojis found: {hits}"
+          print("Zero-emoji check OK")
+          PY
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install chain-matched Gno CLI (v1.8.1-rc.1)
+        run: |
+          go install github.com/gnolang/gno/gnovm/cmd/gno@v1.8.1-rc.1
+
+      - name: Run Gno realm fmt, lint, and tests
+        run: |
+          cd realm
+          gno mod download
+          gno lint ./imposterinn
+          gno test -v ./imposterinn
+
+      - name: Build web frontend and audit npm dependencies
+        run: |
+          cd web
+          npm ci
+          npm run build
+          npm audit --audit-level=high
+
+      - name: Run Go vet, tests, and embedded binary build
+        run: |
+          go vet ./...
+          go test -v ./...
+          go build -tags embedweb -o bin/imposterinn ./cmd/server
