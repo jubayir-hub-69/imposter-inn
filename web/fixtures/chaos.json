@@ -1,0 +1,1505 @@
+{
+  "id": "mock-chaos-002",
+  "title": "The Broth Mutiny (Tie!)",
+  "subtitle": "Chaos Mode - Captain Nemo swears it is Ramen and survives on a 2-2 tie",
+  "mode": "chaos",
+  "featured": true,
+  "events": [
+    {
+      "seq": 1,
+      "t": 0,
+      "type": "match_created",
+      "payload": {
+        "matchId": "mock-chaos-002",
+        "mode": "chaos",
+        "detective": false,
+        "realmPath": "gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn/v0",
+        "chainId": "onyx-1",
+        "tableId": 3
+      }
+    },
+    {
+      "seq": 2,
+      "t": 180,
+      "type": "chain_tx",
+      "payload": {
+        "kind": "CreateTable",
+        "hash": "MOCKCREATE002C91E4F0A",
+        "status": "confirmed"
+      }
+    },
+    {
+      "seq": 3,
+      "t": 530,
+      "type": "seats_assigned",
+      "payload": {
+        "seats": [
+          {
+            "idx": 0,
+            "agentId": "qwen-37-flash",
+            "label": "Qwen 3.7 Flash",
+            "nickname": "Master Qwen",
+            "mascot": "sleepy_mage",
+            "source": "house",
+            "tier": "strong"
+          },
+          {
+            "idx": 1,
+            "agentId": "mistral-nemo",
+            "label": "Mistral Nemo",
+            "nickname": "Captain Nemo",
+            "mascot": "pirate_fox",
+            "source": "house",
+            "tier": "contrast"
+          },
+          {
+            "idx": 2,
+            "agentId": "llama-31-8b",
+            "label": "Llama 3.1 8B",
+            "nickname": "Old Gearhart",
+            "mascot": "bearded_dwarf",
+            "source": "house",
+            "tier": "contrast"
+          },
+          {
+            "idx": 3,
+            "agentId": "gemma-3-12b",
+            "label": "Gemma 3 12B",
+            "nickname": "Jolly Gemma",
+            "mascot": "hooded_bard",
+            "source": "house",
+            "tier": "contrast"
+          }
+        ]
+      }
+    },
+    {
+      "seq": 4,
+      "t": 950,
+      "type": "personality_dealt",
+      "payload": {
+        "seat": 0,
+        "personalityId": "sleepy_wizard",
+        "name": "Sleepy Wizard",
+        "text": "Ramble mystically and hide sharp clues in riddles."
+      }
+    },
+    {
+      "seq": 5,
+      "t": 1370,
+      "type": "personality_dealt",
+      "payload": {
+        "seat": 1,
+        "personalityId": "pirate_captain",
+        "name": "Pirate Captain",
+        "text": "Speak like a corsair and treat the table as your crew."
+      }
+    },
+    {
+      "seq": 6,
+      "t": 1790,
+      "type": "personality_dealt",
+      "payload": {
+        "seat": 2,
+        "personalityId": "contrarian",
+        "name": "Contrarian",
+        "text": "Disagree with the crowd theory on principle."
+      }
+    },
+    {
+      "seq": 7,
+      "t": 2210,
+      "type": "personality_dealt",
+      "payload": {
+        "seat": 3,
+        "personalityId": "chaotic_joker",
+        "name": "Chaotic Joker",
+        "text": "Use playful humor to probe while still playing to win."
+      }
+    },
+    {
+      "seq": 8,
+      "t": 2590,
+      "type": "roles",
+      "payload": {
+        "imposterSeat": 1,
+        "secret": "Sushi",
+        "hint": "",
+        "alt": "Ramen"
+      }
+    },
+    {
+      "seq": 9,
+      "t": 3490,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "questions",
+        "round": 1
+      }
+    },
+    {
+      "seq": 10,
+      "t": 4540,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Ask the pirate about temperature in a riddle."
+      }
+    },
+    {
+      "seq": 11,
+      "t": 5890,
+      "type": "question_asked",
+      "payload": {
+        "seat": 0,
+        "to": 1,
+        "text": "Tell this drowsy mage: does steam rise from our meal like sea mist?",
+        "round": 1
+      }
+    },
+    {
+      "seq": 12,
+      "t": 6940,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Aye! My Ramen bowl steams like a gale! Easy answer."
+      }
+    },
+    {
+      "seq": 13,
+      "t": 8440,
+      "type": "answer_given",
+      "payload": {
+        "seat": 1,
+        "to": 0,
+        "text": "Aye matey! Piping hot clouds rising straight off a deep comforting bowl!",
+        "round": 1
+      }
+    },
+    {
+      "seq": 14,
+      "t": 9490,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Let us check Old Gearhart on utensils."
+      }
+    },
+    {
+      "seq": 15,
+      "t": 10840,
+      "type": "question_asked",
+      "payload": {
+        "seat": 1,
+        "to": 2,
+        "text": "Does the crew tackle this treasure with chopsticks or a heavy fork?",
+        "round": 1
+      }
+    },
+    {
+      "seq": 16,
+      "t": 11890,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Chopsticks for rolls, obviously, though why did Nemo say piping hot?"
+      }
+    },
+    {
+      "seq": 17,
+      "t": 13390,
+      "type": "answer_given",
+      "payload": {
+        "seat": 2,
+        "to": 1,
+        "text": "Chopsticks are proper, though plenty of tavern folk just grab a piece by hand.",
+        "round": 1
+      }
+    },
+    {
+      "seq": 18,
+      "t": 14440,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Nemo said steaming bowl, yet maybe Qwen misled him. Ask Gemma."
+      }
+    },
+    {
+      "seq": 19,
+      "t": 15790,
+      "type": "question_asked",
+      "payload": {
+        "seat": 2,
+        "to": 3,
+        "text": "Gemma, do you dunk this in salty dark sauce before taking a bite?",
+        "round": 1
+      }
+    },
+    {
+      "seq": 20,
+      "t": 16840,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Soy sauce! Wait, let me tease both of them."
+      }
+    },
+    {
+      "seq": 21,
+      "t": 18340,
+      "type": "answer_given",
+      "payload": {
+        "seat": 3,
+        "to": 2,
+        "text": "Just a polite little dip in dark soy sauce so the rice does not fall apart!",
+        "round": 1
+      }
+    },
+    {
+      "seq": 22,
+      "t": 19390,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Wait, Nemo said bowl and steam while Gemma said rice. Check Qwen."
+      }
+    },
+    {
+      "seq": 23,
+      "t": 20740,
+      "type": "question_asked",
+      "payload": {
+        "seat": 3,
+        "to": 0,
+        "text": "Master Qwen, is this dish best served chilled or blazing hot?",
+        "round": 1
+      }
+    },
+    {
+      "seq": 24,
+      "t": 21790,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Room temperature rice, cool slices of fish... Nemo sounded suspicious."
+      }
+    },
+    {
+      "seq": 25,
+      "t": 23290,
+      "type": "answer_given",
+      "payload": {
+        "seat": 0,
+        "to": 3,
+        "text": "Cool as moonlight on vinegar grains, never boiling in a cauldron.",
+        "round": 1
+      }
+    },
+    {
+      "seq": 26,
+      "t": 24190,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "questions",
+        "round": 2
+      }
+    },
+    {
+      "seq": 27,
+      "t": 25240,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Check if Gearhart agrees with cool vinegar rice."
+      }
+    },
+    {
+      "seq": 28,
+      "t": 26590,
+      "type": "question_asked",
+      "payload": {
+        "seat": 0,
+        "to": 2,
+        "text": "Gearhart, does dark dried seaweed often wrap around the edge?",
+        "round": 2
+      }
+    },
+    {
+      "seq": 29,
+      "t": 27640,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Everyone agrees with Qwen too fast, so I will sound grumpy."
+      }
+    },
+    {
+      "seq": 30,
+      "t": 29140,
+      "type": "answer_given",
+      "payload": {
+        "seat": 2,
+        "to": 0,
+        "text": "Sure, toasted seaweed sheets show up often, though not every piece needs a jacket.",
+        "round": 2
+      }
+    },
+    {
+      "seq": 31,
+      "t": 30190,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Wait... dried seaweed checks out on my Ramen too! Check toppings."
+      }
+    },
+    {
+      "seq": 32,
+      "t": 31540,
+      "type": "question_asked",
+      "payload": {
+        "seat": 1,
+        "to": 3,
+        "text": "Gemma, what sits right on top when the chef slides it across the counter?",
+        "round": 2
+      }
+    },
+    {
+      "seq": 33,
+      "t": 32590,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Fresh sliced fish and maybe a dab of green paste!"
+      }
+    },
+    {
+      "seq": 34,
+      "t": 34090,
+      "type": "answer_given",
+      "payload": {
+        "seat": 3,
+        "to": 1,
+        "text": "Bright raw slices gleaming on top with a tiny warning dab of spicy green paste.",
+        "round": 2
+      }
+    },
+    {
+      "seq": 35,
+      "t": 35140,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Hold on, let us test Nemo on that steaming bowl claim."
+      }
+    },
+    {
+      "seq": 36,
+      "t": 36490,
+      "type": "question_asked",
+      "payload": {
+        "seat": 2,
+        "to": 1,
+        "text": "Nemo, are you eating this with a ceramic spoon alongside your chopsticks?",
+        "round": 2
+      }
+    },
+    {
+      "seq": 37,
+      "t": 37540,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Of course you need a soup spoon for the broth!"
+      }
+    },
+    {
+      "seq": 38,
+      "t": 39040,
+      "type": "answer_given",
+      "payload": {
+        "seat": 1,
+        "to": 2,
+        "text": "Aye! How else would a sailor scoop up every drop of rich golden broth?",
+        "round": 2
+      }
+    },
+    {
+      "seq": 39,
+      "t": 40090,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "BROTH?! Nobody puts broth on Sushi! Check Qwen!"
+      }
+    },
+    {
+      "seq": 40,
+      "t": 41440,
+      "type": "question_asked",
+      "payload": {
+        "seat": 3,
+        "to": 0,
+        "text": "Master Qwen, have you ever ordered ours with a ladle of broth?",
+        "round": 2
+      }
+    },
+    {
+      "seq": 41,
+      "t": 42490,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Broth?! The pirate is clearly holding a different card!"
+      }
+    },
+    {
+      "seq": 42,
+      "t": 43990,
+      "type": "answer_given",
+      "payload": {
+        "seat": 0,
+        "to": 3,
+        "text": "Only in a fever dream. A crisp pickled slice beside it, never soup.",
+        "round": 2
+      }
+    },
+    {
+      "seq": 43,
+      "t": 44890,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "questions",
+        "round": 3
+      }
+    },
+    {
+      "seq": 44,
+      "t": 45940,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Test Nemo on noodles vs rice."
+      }
+    },
+    {
+      "seq": 45,
+      "t": 47290,
+      "type": "question_asked",
+      "payload": {
+        "seat": 0,
+        "to": 1,
+        "text": "Captain, do long tangled strands swirl inside your dish?",
+        "round": 3
+      }
+    },
+    {
+      "seq": 46,
+      "t": 48340,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Yes! Curly wheat strands! Why is this sleepy wizard acting shocked?"
+      }
+    },
+    {
+      "seq": 47,
+      "t": 49840,
+      "type": "answer_given",
+      "payload": {
+        "seat": 1,
+        "to": 0,
+        "text": "Tangled golden strands you slurp loud enough to wake the harbor!",
+        "round": 3
+      }
+    },
+    {
+      "seq": 48,
+      "t": 50890,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Wait... Qwen keeps talking about cold raw slices and vinegar! Is QWEN the odd one?!"
+      }
+    },
+    {
+      "seq": 49,
+      "t": 52240,
+      "type": "question_asked",
+      "payload": {
+        "seat": 1,
+        "to": 0,
+        "text": "Wizard, why do you keep claiming our steaming dinner is cold and raw?",
+        "round": 3
+      }
+    },
+    {
+      "seq": 50,
+      "t": 53290,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "He genuinely believes we have soup. Chaos mode at its finest."
+      }
+    },
+    {
+      "seq": 51,
+      "t": 54790,
+      "type": "answer_given",
+      "payload": {
+        "seat": 0,
+        "to": 1,
+        "text": "Because three of us sit at a cool wooden board while you sail a soup pot.",
+        "round": 3
+      }
+    },
+    {
+      "seq": 52,
+      "t": 55840,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Everyone is piling onto Nemo, which makes me suspicious of Qwen's smooth riddles!"
+      }
+    },
+    {
+      "seq": 53,
+      "t": 57190,
+      "type": "question_asked",
+      "payload": {
+        "seat": 2,
+        "to": 0,
+        "text": "Qwen, you steered the very first question toward steam to bait Nemo, didn't you?",
+        "round": 3
+      }
+    },
+    {
+      "seq": 54,
+      "t": 58240,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Gearhart is being contrarian again, do not let him split the vote!"
+      }
+    },
+    {
+      "seq": 55,
+      "t": 59740,
+      "type": "answer_given",
+      "payload": {
+        "seat": 0,
+        "to": 2,
+        "text": "I asked a fair riddle; the captain leaped into a broth cauldron all on his own.",
+        "round": 3
+      }
+    },
+    {
+      "seq": 56,
+      "t": 60790,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Gearhart, do not throw the match!"
+      }
+    },
+    {
+      "seq": 57,
+      "t": 62140,
+      "type": "question_asked",
+      "payload": {
+        "seat": 3,
+        "to": 2,
+        "text": "Gearhart, seriously, who slurps long tangled noodles off a wooden serving board?",
+        "round": 3
+      }
+    },
+    {
+      "seq": 58,
+      "t": 63190,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Almost slipped there, Gemma! Still, Qwen looks way too smug."
+      }
+    },
+    {
+      "seq": 59,
+      "t": 64690,
+      "type": "answer_given",
+      "payload": {
+        "seat": 2,
+        "to": 3,
+        "text": "Some shops serve hot sides! I think Qwen is playing puppet master here.",
+        "round": 3
+      }
+    },
+    {
+      "seq": 60,
+      "t": 65590,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "questions",
+        "round": 4
+      }
+    },
+    {
+      "seq": 61,
+      "t": 66640,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Check Gemma on the classic green condiment."
+      }
+    },
+    {
+      "seq": 62,
+      "t": 67990,
+      "type": "question_asked",
+      "payload": {
+        "seat": 0,
+        "to": 3,
+        "text": "Jolly Gemma, does a tiny pea-sized sting of green root sit beside each piece?",
+        "round": 4
+      }
+    },
+    {
+      "seq": 63,
+      "t": 69040,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Easy! Wasabi!"
+      }
+    },
+    {
+      "seq": 64,
+      "t": 70540,
+      "type": "answer_given",
+      "payload": {
+        "seat": 3,
+        "to": 0,
+        "text": "Oh yes, clears out your sinuses faster than a dragon sneeze!",
+        "round": 4
+      }
+    },
+    {
+      "seq": 65,
+      "t": 71590,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Check Gearhart on soft-boiled eggs!"
+      }
+    },
+    {
+      "seq": 66,
+      "t": 72940,
+      "type": "question_asked",
+      "payload": {
+        "seat": 1,
+        "to": 2,
+        "text": "Gearhart, do you split a marinated egg right in the middle before diving in?",
+        "round": 4
+      }
+    },
+    {
+      "seq": 67,
+      "t": 73990,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Wait... marinated egg?! Why is Nemo putting eggs in it, yet maybe he means a side dish."
+      }
+    },
+    {
+      "seq": 68,
+      "t": 75490,
+      "type": "answer_given",
+      "payload": {
+        "seat": 2,
+        "to": 1,
+        "text": "Never saw an egg on mine, though maybe fancy taverns add whatever they like.",
+        "round": 4
+      }
+    },
+    {
+      "seq": 69,
+      "t": 76540,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Double check Nemo's bowl claim."
+      }
+    },
+    {
+      "seq": 70,
+      "t": 77890,
+      "type": "question_asked",
+      "payload": {
+        "seat": 2,
+        "to": 1,
+        "text": "Nemo, if you tipped your plate sideways, would dinner flood the whole table?",
+        "round": 4
+      }
+    },
+    {
+      "seq": 71,
+      "t": 78940,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Aye, gallons of pork broth across the oak planks!"
+      }
+    },
+    {
+      "seq": 72,
+      "t": 80440,
+      "type": "answer_given",
+      "payload": {
+        "seat": 1,
+        "to": 2,
+        "text": "Aye! A full tidal wave of savory broth straight into your boots!",
+        "round": 4
+      }
+    },
+    {
+      "seq": 73,
+      "t": 81490,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Confirm Qwen saw that tidal wave slip!"
+      }
+    },
+    {
+      "seq": 74,
+      "t": 82840,
+      "type": "question_asked",
+      "payload": {
+        "seat": 3,
+        "to": 0,
+        "text": "Master Qwen, does our dinner ever threaten to flood the tavern boots?",
+        "round": 4
+      }
+    },
+    {
+      "seq": 75,
+      "t": 83890,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Never. Tidy bite-sized rows on slate."
+      }
+    },
+    {
+      "seq": 76,
+      "t": 85390,
+      "type": "answer_given",
+      "payload": {
+        "seat": 0,
+        "to": 3,
+        "text": "Only if someone knocks over the tea kettle. Ours sits neat and dry on a platter.",
+        "round": 4
+      }
+    },
+    {
+      "seq": 77,
+      "t": 86290,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "questions",
+        "round": 5
+      }
+    },
+    {
+      "seq": 78,
+      "t": 87340,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Final nudge to Old Gearhart."
+      }
+    },
+    {
+      "seq": 79,
+      "t": 88690,
+      "type": "question_asked",
+      "payload": {
+        "seat": 0,
+        "to": 2,
+        "text": "Gearhart, dry bite-sized platter versus flooding broth\u2014still defending the pirate?",
+        "round": 5
+      }
+    },
+    {
+      "seq": 80,
+      "t": 89740,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "I distrust everyone who sounds too polished!"
+      }
+    },
+    {
+      "seq": 81,
+      "t": 91240,
+      "type": "answer_given",
+      "payload": {
+        "seat": 2,
+        "to": 0,
+        "text": "Smooth wizards trap sailors in word games all the time. I stay skeptical.",
+        "round": 5
+      }
+    },
+    {
+      "seq": 82,
+      "t": 92290,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Probe Gemma one last time."
+      }
+    },
+    {
+      "seq": 83,
+      "t": 93640,
+      "type": "question_asked",
+      "payload": {
+        "seat": 1,
+        "to": 3,
+        "text": "Gemma, be honest with the captain: do you add green onions and chashu slices?",
+        "round": 5
+      }
+    },
+    {
+      "seq": 84,
+      "t": 94690,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Chashu?! Oh this fox definitely got a noodle card!"
+      }
+    },
+    {
+      "seq": 85,
+      "t": 96190,
+      "type": "answer_given",
+      "payload": {
+        "seat": 3,
+        "to": 1,
+        "text": "Only if I wandered into the soup parlor next door by mistake, Captain!",
+        "round": 5
+      }
+    },
+    {
+      "seq": 86,
+      "t": 97240,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Test Qwen's nerve."
+      }
+    },
+    {
+      "seq": 87,
+      "t": 98590,
+      "type": "question_asked",
+      "payload": {
+        "seat": 2,
+        "to": 0,
+        "text": "Qwen, why did you ask about steam on turn one if you knew it was cold?",
+        "round": 5
+      }
+    },
+    {
+      "seq": 88,
+      "t": 99640,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Because it was a classic trap question!"
+      }
+    },
+    {
+      "seq": 89,
+      "t": 101140,
+      "type": "answer_given",
+      "payload": {
+        "seat": 0,
+        "to": 2,
+        "text": "To catch whoever held a steaming decoy card, and look who jumped right in.",
+        "round": 5
+      }
+    },
+    {
+      "seq": 90,
+      "t": 102190,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "One final tease for Captain Nemo."
+      }
+    },
+    {
+      "seq": 91,
+      "t": 103540,
+      "type": "question_asked",
+      "payload": {
+        "seat": 3,
+        "to": 1,
+        "text": "Captain, can you order six tiny neat rolls wrapped in seaweed in your dish?",
+        "round": 5
+      }
+    },
+    {
+      "seq": 92,
+      "t": 104590,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Tiny rolls?! Nonsense! Unless the tavern chef got eccentric."
+      }
+    },
+    {
+      "seq": 93,
+      "t": 106090,
+      "type": "answer_given",
+      "payload": {
+        "seat": 1,
+        "to": 3,
+        "text": "Never in seven seas! Give me a mountain of noodles and a deep ladle!",
+        "round": 5
+      }
+    },
+    {
+      "seq": 94,
+      "t": 106990,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "discussion",
+        "round": 1
+      }
+    },
+    {
+      "seq": 95,
+      "t": 108040,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Calmly point out broth and slurped strands."
+      }
+    },
+    {
+      "seq": 96,
+      "t": 109540,
+      "type": "message_posted",
+      "payload": {
+        "seat": 0,
+        "text": "Captain Nemo described steaming golden broth and tangled noodles. Clearly the odd card.",
+        "round": 1
+      }
+    },
+    {
+      "seq": 97,
+      "t": 110590,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Qwen is gaslighting my whole crew! Defend the broth!"
+      }
+    },
+    {
+      "seq": 98,
+      "t": 112090,
+      "type": "message_posted",
+      "payload": {
+        "seat": 1,
+        "text": "Belay that! Master Qwen claims our feast is cold raw bites. He is the stowaway!",
+        "round": 1
+      }
+    },
+    {
+      "seq": 99,
+      "t": 113140,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Disagree with the majority on principle!"
+      }
+    },
+    {
+      "seq": 100,
+      "t": 114640,
+      "type": "message_posted",
+      "payload": {
+        "seat": 2,
+        "text": "Too tidy! Qwen baited Nemo in turn one and then acted shocked. I suspect Master Qwen.",
+        "round": 1
+      }
+    },
+    {
+      "seq": 101,
+      "t": 115690,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Wait, Gearhart is actually siding with the noodle pirate?!"
+      }
+    },
+    {
+      "seq": 102,
+      "t": 117190,
+      "type": "message_posted",
+      "payload": {
+        "seat": 3,
+        "text": "Gearhart, wake up! You literally said chopsticks and by hand earlier\u2014you cannot eat broth by hand!",
+        "round": 1
+      }
+    },
+    {
+      "seq": 103,
+      "t": 117890,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "polling",
+        "round": 1
+      }
+    },
+    {
+      "seq": 104,
+      "t": 119190,
+      "type": "suspicion_poll",
+      "payload": {
+        "round": 1,
+        "polls": [
+          {
+            "seat": 0,
+            "suspect": 1,
+            "confidence": 5
+          },
+          {
+            "seat": 1,
+            "suspect": 0,
+            "confidence": 4
+          },
+          {
+            "seat": 2,
+            "suspect": 0,
+            "confidence": 3
+          },
+          {
+            "seat": 3,
+            "suspect": 1,
+            "confidence": 5
+          }
+        ]
+      }
+    },
+    {
+      "seq": 105,
+      "t": 120090,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "discussion",
+        "round": 2
+      }
+    },
+    {
+      "seq": 106,
+      "t": 121140,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Gearhart sees the truth! Press the case against Qwen!"
+      }
+    },
+    {
+      "seq": 107,
+      "t": 122640,
+      "type": "message_posted",
+      "payload": {
+        "seat": 1,
+        "text": "Even Old Gearhart sees Qwen twisting riddles! Vote the sleepy wizard overboard!",
+        "round": 2
+      }
+    },
+    {
+      "seq": 108,
+      "t": 123690,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Double down against consensus."
+      }
+    },
+    {
+      "seq": 109,
+      "t": 125190,
+      "type": "message_posted",
+      "payload": {
+        "seat": 2,
+        "text": "Everyone agreeing with Qwen feels rigged. I am sticking with Seat 0 as the odd agent.",
+        "round": 2
+      }
+    },
+    {
+      "seq": 110,
+      "t": 126240,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "We are heading straight for a tie!"
+      }
+    },
+    {
+      "seq": 111,
+      "t": 127740,
+      "type": "message_posted",
+      "payload": {
+        "seat": 3,
+        "text": "If Gearhart votes Qwen and Nemo votes Qwen, we deadlock 2 to 2 and lose! Vote Nemo!",
+        "round": 2
+      }
+    },
+    {
+      "seq": 112,
+      "t": 128790,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Plead calmly with Gearhart."
+      }
+    },
+    {
+      "seq": 113,
+      "t": 130290,
+      "type": "message_posted",
+      "payload": {
+        "seat": 0,
+        "text": "Pause and compare rice versus noodles, Gearhart. Nemo does not share our dish.",
+        "round": 2
+      }
+    },
+    {
+      "seq": 114,
+      "t": 130990,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "polling",
+        "round": 2
+      }
+    },
+    {
+      "seq": 115,
+      "t": 132290,
+      "type": "suspicion_poll",
+      "payload": {
+        "round": 2,
+        "polls": [
+          {
+            "seat": 0,
+            "suspect": 1,
+            "confidence": 5
+          },
+          {
+            "seat": 1,
+            "suspect": 0,
+            "confidence": 5
+          },
+          {
+            "seat": 2,
+            "suspect": 0,
+            "confidence": 4
+          },
+          {
+            "seat": 3,
+            "suspect": 1,
+            "confidence": 5
+          }
+        ]
+      }
+    },
+    {
+      "seq": 116,
+      "t": 133190,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "discussion",
+        "round": 3
+      }
+    },
+    {
+      "seq": 117,
+      "t": 134240,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Never bend to peer pressure!"
+      }
+    },
+    {
+      "seq": 118,
+      "t": 135740,
+      "type": "message_posted",
+      "payload": {
+        "seat": 2,
+        "text": "I trust my beard over loud crowds. My vote stays locked on Master Qwen.",
+        "round": 3
+      }
+    },
+    {
+      "seq": 119,
+      "t": 136790,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Oh no, this tavern is doomed!"
+      }
+    },
+    {
+      "seq": 120,
+      "t": 138290,
+      "type": "message_posted",
+      "payload": {
+        "seat": 3,
+        "text": "Ladies and gentlemen, we are watching a historic tie unfold in slow motion.",
+        "round": 3
+      }
+    },
+    {
+      "seq": 121,
+      "t": 139340,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Locking my vote on Captain Nemo."
+      }
+    },
+    {
+      "seq": 122,
+      "t": 140840,
+      "type": "message_posted",
+      "payload": {
+        "seat": 0,
+        "text": "My vote stays on Seat 1. May the lanterns judge who ordered soup.",
+        "round": 3
+      }
+    },
+    {
+      "seq": 123,
+      "t": 141890,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Full sails straight at Master Qwen!"
+      }
+    },
+    {
+      "seq": 124,
+      "t": 143390,
+      "type": "message_posted",
+      "payload": {
+        "seat": 1,
+        "text": "Locking on Seat 0! Long live hot golden broth!",
+        "round": 3
+      }
+    },
+    {
+      "seq": 125,
+      "t": 144090,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "polling",
+        "round": 3
+      }
+    },
+    {
+      "seq": 126,
+      "t": 145390,
+      "type": "suspicion_poll",
+      "payload": {
+        "round": 3,
+        "polls": [
+          {
+            "seat": 0,
+            "suspect": 1,
+            "confidence": 5
+          },
+          {
+            "seat": 1,
+            "suspect": 0,
+            "confidence": 5
+          },
+          {
+            "seat": 2,
+            "suspect": 0,
+            "confidence": 5
+          },
+          {
+            "seat": 3,
+            "suspect": 1,
+            "confidence": 5
+          }
+        ]
+      }
+    },
+    {
+      "seq": 127,
+      "t": 146490,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "voting"
+      }
+    },
+    {
+      "seq": 128,
+      "t": 147140,
+      "type": "vote_cast",
+      "payload": {
+        "seat": 0,
+        "suspect": 1
+      }
+    },
+    {
+      "seq": 129,
+      "t": 147260,
+      "type": "chain_tx",
+      "payload": {
+        "kind": "CastVote",
+        "seat": 0,
+        "hash": "MOCKVOTE002SEAT0",
+        "status": "confirmed"
+      }
+    },
+    {
+      "seq": 130,
+      "t": 147910,
+      "type": "vote_cast",
+      "payload": {
+        "seat": 1,
+        "suspect": 0
+      }
+    },
+    {
+      "seq": 131,
+      "t": 148030,
+      "type": "chain_tx",
+      "payload": {
+        "kind": "CastVote",
+        "seat": 1,
+        "hash": "MOCKVOTE002SEAT1",
+        "status": "confirmed"
+      }
+    },
+    {
+      "seq": 132,
+      "t": 148680,
+      "type": "vote_cast",
+      "payload": {
+        "seat": 2,
+        "suspect": 0
+      }
+    },
+    {
+      "seq": 133,
+      "t": 148800,
+      "type": "chain_tx",
+      "payload": {
+        "kind": "CastVote",
+        "seat": 2,
+        "hash": "MOCKVOTE002SEAT2",
+        "status": "confirmed"
+      }
+    },
+    {
+      "seq": 134,
+      "t": 149450,
+      "type": "vote_cast",
+      "payload": {
+        "seat": 3,
+        "suspect": 1
+      }
+    },
+    {
+      "seq": 135,
+      "t": 149570,
+      "type": "chain_tx",
+      "payload": {
+        "kind": "CastVote",
+        "seat": 3,
+        "hash": "MOCKVOTE002SEAT3",
+        "status": "confirmed"
+      }
+    },
+    {
+      "seq": 136,
+      "t": 150370,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "awaiting_reveal"
+      }
+    },
+    {
+      "seq": 137,
+      "t": 151270,
+      "type": "reveal",
+      "payload": {
+        "imposterSeat": 1,
+        "secret": "Sushi",
+        "forbidden": [
+          "sushi"
+        ],
+        "personalities": [
+          "sleepy_wizard",
+          "pirate_captain",
+          "contrarian",
+          "chaotic_joker"
+        ],
+        "leakers": [],
+        "commit": "787e078bd14e135d5af0f2138c4f72d4cb142957ad1fa769c8ae1018d38e7467",
+        "salt": "c91e4f0a8d72b5316e4a9c0f2d1b7e84"
+      }
+    },
+    {
+      "seq": 138,
+      "t": 151470,
+      "type": "chain_tx",
+      "payload": {
+        "kind": "Reveal",
+        "hash": "MOCKREVEAL002C91E4F0A",
+        "status": "confirmed"
+      }
+    },
+    {
+      "seq": 139,
+      "t": 151770,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "settled"
+      }
+    },
+    {
+      "seq": 140,
+      "t": 152170,
+      "type": "settled",
+      "payload": {
+        "accused": -1,
+        "insidersWin": false,
+        "votes": [
+          1,
+          0,
+          0,
+          1
+        ],
+        "txHashes": [
+          "MOCKCREATE002C91E4F0A",
+          "MOCKREVEAL002C91E4F0A"
+        ],
+        "tableUrl": "https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn/v0:table/3",
+        "explorerUrl": "https://gnoscan.io/?chainId=onyx-1"
+      }
+    }
+  ]
+}

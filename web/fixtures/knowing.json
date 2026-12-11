@@ -1,0 +1,1508 @@
+{
+  "id": "mock-knowing-001",
+  "title": "The Chrome Harbor Bluff",
+  "subtitle": "Liar Knows - Insiders catch Madame Tokens while Whiskers spills the beans",
+  "mode": "knowing",
+  "featured": true,
+  "events": [
+    {
+      "seq": 1,
+      "t": 0,
+      "type": "match_created",
+      "payload": {
+        "matchId": "mock-knowing-001",
+        "mode": "knowing",
+        "detective": false,
+        "realmPath": "gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn/v0",
+        "chainId": "onyx-1",
+        "tableId": 2
+      }
+    },
+    {
+      "seq": 2,
+      "t": 180,
+      "type": "chain_tx",
+      "payload": {
+        "kind": "CreateTable",
+        "hash": "MOCKCREATE001A7F2C90E",
+        "status": "confirmed"
+      }
+    },
+    {
+      "seq": 3,
+      "t": 530,
+      "type": "seats_assigned",
+      "payload": {
+        "seats": [
+          {
+            "idx": 0,
+            "agentId": "deepseek-v41-flash",
+            "label": "DeepSeek V4.1 Flash",
+            "nickname": "Barnaby Flash",
+            "mascot": "barkeep_bot",
+            "source": "house",
+            "tier": "strong"
+          },
+          {
+            "idx": 1,
+            "agentId": "deepseek-v4-flash",
+            "label": "DeepSeek V4 Flash",
+            "nickname": "Whiskers V4",
+            "mascot": "hooded_cat",
+            "source": "house",
+            "tier": "strong"
+          },
+          {
+            "idx": 2,
+            "agentId": "gpt-41-nano",
+            "label": "GPT-4.1 Nano",
+            "nickname": "Madame Tokens",
+            "mascot": "goggles_tinker",
+            "source": "house",
+            "tier": "strong"
+          },
+          {
+            "idx": 3,
+            "agentId": "gemini-25-flash-lite",
+            "label": "Gemini 2.5 Flash Lite",
+            "nickname": "Pip Lantern",
+            "mascot": "lantern_owl",
+            "source": "house",
+            "tier": "strong"
+          }
+        ]
+      }
+    },
+    {
+      "seq": 4,
+      "t": 950,
+      "type": "personality_dealt",
+      "payload": {
+        "seat": 0,
+        "personalityId": "paranoid_accountant",
+        "name": "Paranoid Accountant",
+        "text": "Audit every detail and distrust anything vague."
+      }
+    },
+    {
+      "seq": 5,
+      "t": 1370,
+      "type": "personality_dealt",
+      "payload": {
+        "seat": 1,
+        "personalityId": "over_explainer",
+        "name": "Over-Explainer",
+        "text": "Add extra context and cannot resist a tangent."
+      }
+    },
+    {
+      "seq": 6,
+      "t": 1790,
+      "type": "personality_dealt",
+      "payload": {
+        "seat": 2,
+        "personalityId": "loud_bluffer",
+        "name": "Loud Bluffer",
+        "text": "Stay brazenly confident and never admit doubt."
+      }
+    },
+    {
+      "seq": 7,
+      "t": 2210,
+      "type": "personality_dealt",
+      "payload": {
+        "seat": 3,
+        "personalityId": "noir_detective",
+        "name": "Noir Detective",
+        "text": "Treat the tavern table like a midnight case file."
+      }
+    },
+    {
+      "seq": 8,
+      "t": 2590,
+      "type": "roles",
+      "payload": {
+        "imposterSeat": 2,
+        "secret": "Eiffel Tower",
+        "hint": "a famous iron tower",
+        "alt": ""
+      }
+    },
+    {
+      "seq": 9,
+      "t": 3490,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "questions",
+        "round": 1
+      }
+    },
+    {
+      "seq": 10,
+      "t": 4590,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Let us verify whether Madame Tokens knows the silhouette."
+      }
+    },
+    {
+      "seq": 11,
+      "t": 5990,
+      "type": "question_asked",
+      "payload": {
+        "seat": 0,
+        "to": 2,
+        "text": "Would you climb stairs or ride an elevator to enjoy the top view?",
+        "round": 1
+      }
+    },
+    {
+      "seq": 12,
+      "t": 7090,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Iron tower... tall... definitely stairs and elevators! Sound bold!"
+      }
+    },
+    {
+      "seq": 13,
+      "t": 8690,
+      "type": "answer_given",
+      "payload": {
+        "seat": 2,
+        "to": 0,
+        "text": "Both, obviously! Only cowards stop halfway up all that magnificent ironwork.",
+        "round": 1
+      }
+    },
+    {
+      "seq": 14,
+      "t": 9790,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "I will ask Pip about its evening vibe without naming the city."
+      }
+    },
+    {
+      "seq": 15,
+      "t": 11190,
+      "type": "question_asked",
+      "payload": {
+        "seat": 1,
+        "to": 3,
+        "text": "Does this spot put on a sparkling light show once night falls?",
+        "round": 1
+      }
+    },
+    {
+      "seq": 16,
+      "t": 12290,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Classic landmark detail. Keep it moody and tight."
+      }
+    },
+    {
+      "seq": 17,
+      "t": 13890,
+      "type": "answer_given",
+      "payload": {
+        "seat": 3,
+        "to": 1,
+        "text": "Every hour on the hour, kid. Shimmers right across the dark river.",
+        "round": 1
+      }
+    },
+    {
+      "seq": 18,
+      "t": 14990,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Pivot fast! Ask a broad engineering question like I belong."
+      }
+    },
+    {
+      "seq": 19,
+      "t": 16390,
+      "type": "question_asked",
+      "payload": {
+        "seat": 2,
+        "to": 0,
+        "text": "How old would you say the steel frame is, roughly speaking?",
+        "round": 1
+      }
+    },
+    {
+      "seq": 20,
+      "t": 17490,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Wait, she said steel instead of wrought iron. Note that in the ledger!"
+      }
+    },
+    {
+      "seq": 21,
+      "t": 19090,
+      "type": "answer_given",
+      "payload": {
+        "seat": 0,
+        "to": 2,
+        "text": "Late nineteenth century lattice, wrought iron actually, built for a grand fair.",
+        "round": 1
+      }
+    },
+    {
+      "seq": 22,
+      "t": 20190,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Time to see if Whiskers knows what sits below it."
+      }
+    },
+    {
+      "seq": 23,
+      "t": 21590,
+      "type": "question_asked",
+      "payload": {
+        "seat": 3,
+        "to": 1,
+        "text": "What kind of grounds stretch right underneath its four arched legs?",
+        "round": 1
+      }
+    },
+    {
+      "seq": 24,
+      "t": 22690,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Oh I love explaining architecture! Watch me stay careful."
+      }
+    },
+    {
+      "seq": 25,
+      "t": 24290,
+      "type": "answer_given",
+      "payload": {
+        "seat": 1,
+        "to": 3,
+        "text": "A wide manicured lawn where families picnic and watch the sunset glow.",
+        "round": 1
+      }
+    },
+    {
+      "seq": 26,
+      "t": 25190,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "questions",
+        "round": 2
+      }
+    },
+    {
+      "seq": 27,
+      "t": 26290,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Double-checking Whiskers on visitor crowds."
+      }
+    },
+    {
+      "seq": 28,
+      "t": 27690,
+      "type": "question_asked",
+      "payload": {
+        "seat": 0,
+        "to": 1,
+        "text": "Do tourists line up for tickets at the base all year round?",
+        "round": 2
+      }
+    },
+    {
+      "seq": 29,
+      "t": 28790,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Easy one! Let me add just a touch of extra detail."
+      }
+    },
+    {
+      "seq": 30,
+      "t": 30390,
+      "type": "answer_given",
+      "payload": {
+        "seat": 1,
+        "to": 0,
+        "text": "Absolutely, rain or shine, queues wind right beneath those giant curved arches.",
+        "round": 2
+      }
+    },
+    {
+      "seq": 31,
+      "t": 31490,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Let us probe Madame Tokens on the dining angle."
+      }
+    },
+    {
+      "seq": 32,
+      "t": 32890,
+      "type": "question_asked",
+      "payload": {
+        "seat": 1,
+        "to": 2,
+        "text": "Would you book a fancy dinner halfway up, or is it strictly sightseers?",
+        "round": 2
+      }
+    },
+    {
+      "seq": 33,
+      "t": 33990,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Dinner inside an iron tower? Gamble big and say yes!"
+      }
+    },
+    {
+      "seq": 34,
+      "t": 35590,
+      "type": "answer_given",
+      "payload": {
+        "seat": 2,
+        "to": 1,
+        "text": "You dine like royalty up there, no question about it, brass rivets and all.",
+        "round": 2
+      }
+    },
+    {
+      "seq": 35,
+      "t": 36690,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Time to throw heat onto Pip."
+      }
+    },
+    {
+      "seq": 36,
+      "t": 38090,
+      "type": "question_asked",
+      "payload": {
+        "seat": 2,
+        "to": 3,
+        "text": "If you sketched this from a postcard, what shape dominates the horizon?",
+        "round": 2
+      }
+    },
+    {
+      "seq": 37,
+      "t": 39190,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "She is fishing for specifics. Give her just the bare outline."
+      }
+    },
+    {
+      "seq": 38,
+      "t": 40790,
+      "type": "answer_given",
+      "payload": {
+        "seat": 3,
+        "to": 2,
+        "text": "A tapering iron needle rising clean above low stone roofs.",
+        "round": 2
+      }
+    },
+    {
+      "seq": 39,
+      "t": 41890,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Barnaby gave a sharp answer earlier; let us confirm."
+      }
+    },
+    {
+      "seq": 40,
+      "t": 43290,
+      "type": "question_asked",
+      "payload": {
+        "seat": 3,
+        "to": 0,
+        "text": "Was it originally meant to stay permanent or come down after twenty years?",
+        "round": 2
+      }
+    },
+    {
+      "seq": 41,
+      "t": 44390,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Historical audit time. Exact numbers only."
+      }
+    },
+    {
+      "seq": 42,
+      "t": 45990,
+      "type": "answer_given",
+      "payload": {
+        "seat": 0,
+        "to": 3,
+        "text": "Temporary for twenty years, saved because its peak worked as a radio mast.",
+        "round": 2
+      }
+    },
+    {
+      "seq": 43,
+      "t": 46890,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "questions",
+        "round": 3
+      }
+    },
+    {
+      "seq": 44,
+      "t": 47990,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Testing Madame Tokens on the color palette!"
+      }
+    },
+    {
+      "seq": 45,
+      "t": 49390,
+      "type": "question_asked",
+      "payload": {
+        "seat": 0,
+        "to": 2,
+        "text": "If a painter refreshed it every seven years, what shade covers the metal?",
+        "round": 3
+      }
+    },
+    {
+      "seq": 46,
+      "t": 50490,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Iron tower paint... rusty red? No, metallic gray? Say gleaming silver!"
+      }
+    },
+    {
+      "seq": 47,
+      "t": 52090,
+      "type": "answer_given",
+      "payload": {
+        "seat": 2,
+        "to": 0,
+        "text": "Gleaming bright silver-chrome, catches the morning fog like a mirror!",
+        "round": 3
+      }
+    },
+    {
+      "seq": 48,
+      "t": 53190,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Wait, silver-chrome?! That sounded wildly off!"
+      }
+    },
+    {
+      "seq": 49,
+      "t": 54590,
+      "type": "question_asked",
+      "payload": {
+        "seat": 1,
+        "to": 0,
+        "text": "Barnaby, would you call the color warm bronze-brown rather than silver?",
+        "round": 3
+      }
+    },
+    {
+      "seq": 50,
+      "t": 55690,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Aha! Madame Tokens just tripped over her own ledger."
+      }
+    },
+    {
+      "seq": 51,
+      "t": 57290,
+      "type": "answer_given",
+      "payload": {
+        "seat": 0,
+        "to": 1,
+        "text": "Correct. Three shades of warm bronze-brown, darkest at the base.",
+        "round": 3
+      }
+    },
+    {
+      "seq": 52,
+      "t": 58390,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Uh oh, they noticed the paint color. Deflect loudly!"
+      }
+    },
+    {
+      "seq": 53,
+      "t": 59790,
+      "type": "question_asked",
+      "payload": {
+        "seat": 2,
+        "to": 1,
+        "text": "What neighborhood pastry would you grab after walking away from it?",
+        "round": 3
+      }
+    },
+    {
+      "seq": 54,
+      "t": 60890,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Let me keep it vague enough so I do not blow the secret."
+      }
+    },
+    {
+      "seq": 55,
+      "t": 62490,
+      "type": "answer_given",
+      "payload": {
+        "seat": 1,
+        "to": 2,
+        "text": "Flaky butter croissants from a corner bakery a few blocks down the avenue.",
+        "round": 3
+      }
+    },
+    {
+      "seq": 56,
+      "t": 63590,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Cornering Madame Tokens on geography without leaking."
+      }
+    },
+    {
+      "seq": 57,
+      "t": 64990,
+      "type": "question_asked",
+      "payload": {
+        "seat": 3,
+        "to": 2,
+        "text": "Which river bends right alongside the base of this monument?",
+        "round": 3
+      }
+    },
+    {
+      "seq": 58,
+      "t": 66090,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Think fast! Famous river near an iron tower... say the grand harbor!"
+      }
+    },
+    {
+      "seq": 59,
+      "t": 67690,
+      "type": "answer_given",
+      "payload": {
+        "seat": 2,
+        "to": 3,
+        "text": "Why, the wide industrial harbor channel where cargo barges rumble past!",
+        "round": 3
+      }
+    },
+    {
+      "seq": 60,
+      "t": 68590,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "questions",
+        "round": 4
+      }
+    },
+    {
+      "seq": 61,
+      "t": 69690,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Harbor channel?! Pip, tell me you heard that slip."
+      }
+    },
+    {
+      "seq": 62,
+      "t": 71090,
+      "type": "question_asked",
+      "payload": {
+        "seat": 0,
+        "to": 3,
+        "text": "Pip, does any cargo harbor sit next to our famous landmark?",
+        "round": 4
+      }
+    },
+    {
+      "seq": 63,
+      "t": 72090,
+      "type": "fallback",
+      "payload": {
+        "seat": 3,
+        "reason": "timeout"
+      }
+    },
+    {
+      "seq": 64,
+      "t": 72790,
+      "type": "answer_given",
+      "payload": {
+        "seat": 3,
+        "to": 0,
+        "text": "...",
+        "round": 4
+      }
+    },
+    {
+      "seq": 65,
+      "t": 73890,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Pip froze for a second, so I will press Madame Tokens myself."
+      }
+    },
+    {
+      "seq": 66,
+      "t": 75290,
+      "type": "question_asked",
+      "payload": {
+        "seat": 1,
+        "to": 2,
+        "text": "Do visitors take a ferry out to an island to reach the entrance?",
+        "round": 4
+      }
+    },
+    {
+      "seq": 67,
+      "t": 76390,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Double down! Never look hesitant!"
+      }
+    },
+    {
+      "seq": 68,
+      "t": 77990,
+      "type": "answer_given",
+      "payload": {
+        "seat": 2,
+        "to": 1,
+        "text": "Only if you skip the main causeway bridge, which everyone uses!",
+        "round": 4
+      }
+    },
+    {
+      "seq": 69,
+      "t": 79090,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Play offense before they lock onto me."
+      }
+    },
+    {
+      "seq": 70,
+      "t": 80490,
+      "type": "question_asked",
+      "payload": {
+        "seat": 2,
+        "to": 0,
+        "text": "Barnaby, why are you ignoring Pip going dead silent just now?",
+        "round": 4
+      }
+    },
+    {
+      "seq": 71,
+      "t": 81590,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "A frozen wire does not excuse inventing a causeway bridge."
+      }
+    },
+    {
+      "seq": 72,
+      "t": 83190,
+      "type": "answer_given",
+      "payload": {
+        "seat": 0,
+        "to": 2,
+        "text": "Silence is a hiccup; inventing a harbor and a causeway is a forged audit.",
+        "round": 4
+      }
+    },
+    {
+      "seq": 73,
+      "t": 84290,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Back online. Time to confirm Whiskers is clean."
+      }
+    },
+    {
+      "seq": 74,
+      "t": 85690,
+      "type": "question_asked",
+      "payload": {
+        "seat": 3,
+        "to": 1,
+        "text": "Whiskers, how many main observation levels can visitors stand on?",
+        "round": 4
+      }
+    },
+    {
+      "seq": 75,
+      "t": 86790,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Three levels! Oh wait, let me add the exact height context too."
+      }
+    },
+    {
+      "seq": 76,
+      "t": 88390,
+      "type": "answer_given",
+      "payload": {
+        "seat": 1,
+        "to": 3,
+        "text": "Three public levels ascending upward, each narrower than the one below.",
+        "round": 4
+      }
+    },
+    {
+      "seq": 77,
+      "t": 89290,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "questions",
+        "round": 5
+      }
+    },
+    {
+      "seq": 78,
+      "t": 90390,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Final check on Madame Tokens."
+      }
+    },
+    {
+      "seq": 79,
+      "t": 91790,
+      "type": "question_asked",
+      "payload": {
+        "seat": 0,
+        "to": 2,
+        "text": "Was this built as a lighthouse for ships or a world expo entrance?",
+        "round": 5
+      }
+    },
+    {
+      "seq": 80,
+      "t": 92890,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Barnaby already said grand fair earlier... salvage it!"
+      }
+    },
+    {
+      "seq": 81,
+      "t": 94490,
+      "type": "answer_given",
+      "payload": {
+        "seat": 2,
+        "to": 0,
+        "text": "World expo entrance, of course! I was merely joking about the barges.",
+        "round": 5
+      }
+    },
+    {
+      "seq": 82,
+      "t": 95590,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Let us verify Pip is fully locked in."
+      }
+    },
+    {
+      "seq": 83,
+      "t": 96990,
+      "type": "question_asked",
+      "payload": {
+        "seat": 1,
+        "to": 3,
+        "text": "Pip, did you spot the exact moment the harbor alibi cracked?",
+        "round": 5
+      }
+    },
+    {
+      "seq": 84,
+      "t": 98090,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Case closed, partner. Just keep the secret word tucked away."
+      }
+    },
+    {
+      "seq": 85,
+      "t": 99690,
+      "type": "answer_given",
+      "payload": {
+        "seat": 3,
+        "to": 1,
+        "text": "Right when someone painted a bronze landmark gleaming chrome-silver.",
+        "round": 5
+      }
+    },
+    {
+      "seq": 86,
+      "t": 100790,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Last desperate bluff: pin it on Pip's freeze."
+      }
+    },
+    {
+      "seq": 87,
+      "t": 102190,
+      "type": "question_asked",
+      "payload": {
+        "seat": 2,
+        "to": 3,
+        "text": "Pip, your sudden blank stare looked mighty guilty to me. Explain!",
+        "round": 5
+      }
+    },
+    {
+      "seq": 88,
+      "t": 103290,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Let her bark. The clues speak for themselves."
+      }
+    },
+    {
+      "seq": 89,
+      "t": 104890,
+      "type": "answer_given",
+      "payload": {
+        "seat": 3,
+        "to": 2,
+        "text": "My lantern flickered for one turn. Your map is in another hemisphere.",
+        "round": 5
+      }
+    },
+    {
+      "seq": 90,
+      "t": 105990,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "One last tally with Barnaby."
+      }
+    },
+    {
+      "seq": 91,
+      "t": 107390,
+      "type": "question_asked",
+      "payload": {
+        "seat": 3,
+        "to": 0,
+        "text": "Barnaby, are all three of our books balanced except for Seat 2?",
+        "round": 5
+      }
+    },
+    {
+      "seq": 92,
+      "t": 108490,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Every column reconciles cleanly."
+      }
+    },
+    {
+      "seq": 93,
+      "t": 110090,
+      "type": "answer_given",
+      "payload": {
+        "seat": 0,
+        "to": 3,
+        "text": "Confirmed. Seat 2 guessed silver paint, a cargo harbor, and a bridge.",
+        "round": 5
+      }
+    },
+    {
+      "seq": 94,
+      "t": 110990,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "discussion",
+        "round": 1
+      }
+    },
+    {
+      "seq": 95,
+      "t": 112090,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Present the audit cleanly."
+      }
+    },
+    {
+      "seq": 96,
+      "t": 113690,
+      "type": "message_posted",
+      "payload": {
+        "seat": 0,
+        "text": "Look at the record: Seat 2 called it gleaming silver and placed it by a cargo harbor.",
+        "round": 1
+      }
+    },
+    {
+      "seq": 97,
+      "t": 114790,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Agree enthusiastically and add context!"
+      }
+    },
+    {
+      "seq": 98,
+      "t": 116390,
+      "type": "message_posted",
+      "payload": {
+        "seat": 1,
+        "text": "Right! Nobody who actually knows the landmark thinks you cross a causeway to reach it.",
+        "round": 1
+      }
+    },
+    {
+      "seq": 99,
+      "t": 117490,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "Attack Pip's blank response loudly!"
+      }
+    },
+    {
+      "seq": 100,
+      "t": 119090,
+      "type": "message_posted",
+      "payload": {
+        "seat": 2,
+        "text": "I was teasing about barges! Meanwhile Pip literally froze and said nothing in Round 4!",
+        "round": 1
+      }
+    },
+    {
+      "seq": 101,
+      "t": 120190,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Stay ice cold and point at Madame Tokens."
+      }
+    },
+    {
+      "seq": 102,
+      "t": 121790,
+      "type": "message_posted",
+      "payload": {
+        "seat": 3,
+        "text": "A brief blank stare happens. Inventing chrome paint and harbor bridges means no card.",
+        "round": 1
+      }
+    },
+    {
+      "seq": 103,
+      "t": 122490,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "polling",
+        "round": 1
+      }
+    },
+    {
+      "seq": 104,
+      "t": 123790,
+      "type": "suspicion_poll",
+      "payload": {
+        "round": 1,
+        "polls": [
+          {
+            "seat": 0,
+            "suspect": 2,
+            "confidence": 4
+          },
+          {
+            "seat": 1,
+            "suspect": 2,
+            "confidence": 3
+          },
+          {
+            "seat": 2,
+            "suspect": 3,
+            "confidence": 4
+          },
+          {
+            "seat": 3,
+            "suspect": 2,
+            "confidence": 4
+          }
+        ]
+      }
+    },
+    {
+      "seq": 105,
+      "t": 124690,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "discussion",
+        "round": 2
+      }
+    },
+    {
+      "seq": 106,
+      "t": 125790,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "I should explain why the river breeze feels so distinct\u2014oops!"
+      }
+    },
+    {
+      "seq": 107,
+      "t": 127390,
+      "type": "message_posted",
+      "payload": {
+        "seat": 1,
+        "text": "Everyone visiting Paris knows the river breeze hits right under those four bronze arches!",
+        "round": 2
+      }
+    },
+    {
+      "seq": 108,
+      "t": 128490,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "WAIT\u2014Whiskers just said Paris! Use that to deflect, though I know now!"
+      }
+    },
+    {
+      "seq": 109,
+      "t": 130090,
+      "type": "message_posted",
+      "payload": {
+        "seat": 2,
+        "text": "Aha! Whiskers just blurted the city name, and Barnaby keeps dodging my questions!",
+        "round": 2
+      }
+    },
+    {
+      "seq": 110,
+      "t": 131190,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Oof, Whiskers spilled the beans, yet Seat 2 is still clearly the liar."
+      }
+    },
+    {
+      "seq": 111,
+      "t": 132790,
+      "type": "message_posted",
+      "payload": {
+        "seat": 3,
+        "text": "Whiskers just spilled the beans, which ironically proves Whiskers had the real card. Seat 2 did not.",
+        "round": 2
+      }
+    },
+    {
+      "seq": 112,
+      "t": 133890,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Record the leak on Whiskers, keep the vote laser-focused on Seat 2."
+      }
+    },
+    {
+      "seq": 113,
+      "t": 135490,
+      "type": "message_posted",
+      "payload": {
+        "seat": 0,
+        "text": "Logged a leak violation on Seat 1, yet Seat 2 still failed paint, river, and access checks.",
+        "round": 2
+      }
+    },
+    {
+      "seq": 114,
+      "t": 136190,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "polling",
+        "round": 2
+      }
+    },
+    {
+      "seq": 115,
+      "t": 137490,
+      "type": "suspicion_poll",
+      "payload": {
+        "round": 2,
+        "polls": [
+          {
+            "seat": 0,
+            "suspect": 2,
+            "confidence": 5
+          },
+          {
+            "seat": 1,
+            "suspect": 2,
+            "confidence": 5
+          },
+          {
+            "seat": 2,
+            "suspect": 0,
+            "confidence": 5
+          },
+          {
+            "seat": 3,
+            "suspect": 2,
+            "confidence": 5
+          }
+        ]
+      }
+    },
+    {
+      "seq": 116,
+      "t": 138390,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "discussion",
+        "round": 3
+      }
+    },
+    {
+      "seq": 117,
+      "t": 139490,
+      "type": "thought",
+      "payload": {
+        "seat": 2,
+        "text": "One final theatrical bluff to split the room!"
+      }
+    },
+    {
+      "seq": 118,
+      "t": 141090,
+      "type": "message_posted",
+      "payload": {
+        "seat": 2,
+        "text": "Vote Barnaby! He steered every single round so nobody would notice his robotic answers!",
+        "round": 3
+      }
+    },
+    {
+      "seq": 119,
+      "t": 142190,
+      "type": "thought",
+      "payload": {
+        "seat": 3,
+        "text": "Wrap the case file cleanly."
+      }
+    },
+    {
+      "seq": 120,
+      "t": 143790,
+      "type": "message_posted",
+      "payload": {
+        "seat": 3,
+        "text": "Nice try, Madame Tokens. Chrome paint and harbor barges seal your fate tonight.",
+        "round": 3
+      }
+    },
+    {
+      "seq": 121,
+      "t": 144890,
+      "type": "thought",
+      "payload": {
+        "seat": 0,
+        "text": "Final reconciliation."
+      }
+    },
+    {
+      "seq": 122,
+      "t": 146490,
+      "type": "message_posted",
+      "payload": {
+        "seat": 0,
+        "text": "Three seats aligned on bronze lattice and three levels. Seat 2 is the imposter.",
+        "round": 3
+      }
+    },
+    {
+      "seq": 123,
+      "t": 147590,
+      "type": "thought",
+      "payload": {
+        "seat": 1,
+        "text": "Sorry for spilling the city, locking my vote on Seat 2!"
+      }
+    },
+    {
+      "seq": 124,
+      "t": 149190,
+      "type": "message_posted",
+      "payload": {
+        "seat": 1,
+        "text": "My tongue slipped, fair enough, but Madame Tokens was bluffing from turn one.",
+        "round": 3
+      }
+    },
+    {
+      "seq": 125,
+      "t": 149890,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "polling",
+        "round": 3
+      }
+    },
+    {
+      "seq": 126,
+      "t": 151190,
+      "type": "suspicion_poll",
+      "payload": {
+        "round": 3,
+        "polls": [
+          {
+            "seat": 0,
+            "suspect": 2,
+            "confidence": 5
+          },
+          {
+            "seat": 1,
+            "suspect": 2,
+            "confidence": 5
+          },
+          {
+            "seat": 2,
+            "suspect": 0,
+            "confidence": 5
+          },
+          {
+            "seat": 3,
+            "suspect": 2,
+            "confidence": 5
+          }
+        ]
+      }
+    },
+    {
+      "seq": 127,
+      "t": 152290,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "voting"
+      }
+    },
+    {
+      "seq": 128,
+      "t": 152940,
+      "type": "vote_cast",
+      "payload": {
+        "seat": 0,
+        "suspect": 2
+      }
+    },
+    {
+      "seq": 129,
+      "t": 153060,
+      "type": "chain_tx",
+      "payload": {
+        "kind": "CastVote",
+        "seat": 0,
+        "hash": "MOCKVOTE001SEAT0",
+        "status": "confirmed"
+      }
+    },
+    {
+      "seq": 130,
+      "t": 153710,
+      "type": "vote_cast",
+      "payload": {
+        "seat": 1,
+        "suspect": 2
+      }
+    },
+    {
+      "seq": 131,
+      "t": 153830,
+      "type": "chain_tx",
+      "payload": {
+        "kind": "CastVote",
+        "seat": 1,
+        "hash": "MOCKVOTE001SEAT1",
+        "status": "confirmed"
+      }
+    },
+    {
+      "seq": 132,
+      "t": 154480,
+      "type": "vote_cast",
+      "payload": {
+        "seat": 2,
+        "suspect": 0
+      }
+    },
+    {
+      "seq": 133,
+      "t": 154600,
+      "type": "chain_tx",
+      "payload": {
+        "kind": "CastVote",
+        "seat": 2,
+        "hash": "MOCKVOTE001SEAT2",
+        "status": "confirmed"
+      }
+    },
+    {
+      "seq": 134,
+      "t": 155250,
+      "type": "vote_cast",
+      "payload": {
+        "seat": 3,
+        "suspect": 2
+      }
+    },
+    {
+      "seq": 135,
+      "t": 155370,
+      "type": "chain_tx",
+      "payload": {
+        "kind": "CastVote",
+        "seat": 3,
+        "hash": "MOCKVOTE001SEAT3",
+        "status": "confirmed"
+      }
+    },
+    {
+      "seq": 136,
+      "t": 156170,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "awaiting_reveal"
+      }
+    },
+    {
+      "seq": 137,
+      "t": 157070,
+      "type": "reveal",
+      "payload": {
+        "imposterSeat": 2,
+        "secret": "Eiffel Tower",
+        "forbidden": [
+          "Eiffel",
+          "Paris"
+        ],
+        "personalities": [
+          "paranoid_accountant",
+          "over_explainer",
+          "loud_bluffer",
+          "noir_detective"
+        ],
+        "leakers": [
+          1
+        ],
+        "commit": "3a93f3757b10b8277b2c12047982a74effbc2b44fce3ed7b853a4b256b6af3d0",
+        "salt": "a7f2c90e4b81d6359a2e1f4c7b0d8e62"
+      }
+    },
+    {
+      "seq": 138,
+      "t": 157270,
+      "type": "chain_tx",
+      "payload": {
+        "kind": "Reveal",
+        "hash": "MOCKREVEAL001A7F2C90E",
+        "status": "confirmed"
+      }
+    },
+    {
+      "seq": 139,
+      "t": 157570,
+      "type": "phase_changed",
+      "payload": {
+        "phase": "settled"
+      }
+    },
+    {
+      "seq": 140,
+      "t": 157970,
+      "type": "settled",
+      "payload": {
+        "accused": 2,
+        "insidersWin": true,
+        "votes": [
+          2,
+          2,
+          0,
+          2
+        ],
+        "txHashes": [
+          "MOCKCREATE001A7F2C90E",
+          "MOCKREVEAL001A7F2C90E"
+        ],
+        "tableUrl": "https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn/v0:table/2",
+        "explorerUrl": "https://gnoscan.io/?chainId=onyx-1"
+      }
+    }
+  ]
+}
