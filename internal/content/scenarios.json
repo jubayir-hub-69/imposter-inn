@@ -1,0 +1,386 @@
+[
+  {
+    "id": "map_bangladesh",
+    "category": "map",
+    "secret": "Map of Bangladesh",
+    "imposter_hint": "a South Asia map",
+    "chaos_alt": "Map of Sri Lanka",
+    "forbidden": ["Bangladesh", "Dhaka"]
+  },
+  {
+    "id": "map_japan",
+    "category": "map",
+    "secret": "Map of Japan",
+    "imposter_hint": "an East Asia island map",
+    "chaos_alt": "Map of the Philippines",
+    "forbidden": ["Japan", "Tokyo"]
+  },
+  {
+    "id": "map_italy",
+    "category": "map",
+    "secret": "Map of Italy",
+    "imposter_hint": "a European peninsula map",
+    "chaos_alt": "Map of Greece",
+    "forbidden": ["Italy", "Rome"]
+  },
+  {
+    "id": "map_egypt",
+    "category": "map",
+    "secret": "Map of Egypt",
+    "imposter_hint": "a North Africa map",
+    "chaos_alt": "Map of Libya",
+    "forbidden": ["Egypt", "Cairo"]
+  },
+  {
+    "id": "map_brazil",
+    "category": "map",
+    "secret": "Map of Brazil",
+    "imposter_hint": "a South America map",
+    "chaos_alt": "Map of Argentina",
+    "forbidden": ["Brazil", "Brasilia", "Rio"]
+  },
+  {
+    "id": "map_iceland",
+    "category": "map",
+    "secret": "Map of Iceland",
+    "imposter_hint": "a North Atlantic island map",
+    "chaos_alt": "Map of Ireland",
+    "forbidden": ["Iceland", "Reykjavik"]
+  },
+  {
+    "id": "map_australia",
+    "category": "map",
+    "secret": "Map of Australia",
+    "imposter_hint": "a Southern Hemisphere map",
+    "chaos_alt": "Map of New Zealand",
+    "forbidden": ["Australia", "Sydney", "Canberra"]
+  },
+  {
+    "id": "landmark_eiffel_tower",
+    "category": "landmark",
+    "secret": "Eiffel Tower",
+    "imposter_hint": "a famous iron tower",
+    "chaos_alt": "Tokyo Tower",
+    "forbidden": ["Eiffel", "Paris"]
+  },
+  {
+    "id": "landmark_taj_mahal",
+    "category": "landmark",
+    "secret": "Taj Mahal",
+    "imposter_hint": "a famous white monument",
+    "chaos_alt": "Sheikh Zayed Mosque",
+    "forbidden": ["Taj", "Mahal", "Agra"]
+  },
+  {
+    "id": "landmark_colosseum",
+    "category": "landmark",
+    "secret": "Colosseum",
+    "imposter_hint": "an ancient stone amphitheater",
+    "chaos_alt": "Parthenon",
+    "forbidden": ["Colosseum", "Rome", "gladiator"]
+  },
+  {
+    "id": "landmark_golden_gate",
+    "category": "landmark",
+    "secret": "Golden Gate Bridge",
+    "imposter_hint": "a famous suspension bridge",
+    "chaos_alt": "Brooklyn Bridge",
+    "forbidden": ["Golden Gate", "San Francisco"]
+  },
+  {
+    "id": "landmark_pyramids",
+    "category": "landmark",
+    "secret": "Great Pyramid of Giza",
+    "imposter_hint": "an ancient desert monument",
+    "chaos_alt": "Chichen Itza",
+    "forbidden": ["Pyramid", "Giza", "Sphinx"]
+  },
+  {
+    "id": "food_biryani",
+    "category": "food",
+    "secret": "Biryani",
+    "imposter_hint": "a rice dish",
+    "chaos_alt": "Fried rice",
+    "forbidden": ["biryani"]
+  },
+  {
+    "id": "food_sushi",
+    "category": "food",
+    "secret": "Sushi",
+    "imposter_hint": "a Japanese dish",
+    "chaos_alt": "Ramen",
+    "forbidden": ["sushi"]
+  },
+  {
+    "id": "food_pizza",
+    "category": "food",
+    "secret": "Pizza",
+    "imposter_hint": "a baked Italian dish",
+    "chaos_alt": "Lasagna",
+    "forbidden": ["pizza"]
+  },
+  {
+    "id": "food_mango",
+    "category": "food",
+    "secret": "Mango",
+    "imposter_hint": "a tropical fruit",
+    "chaos_alt": "Pineapple",
+    "forbidden": ["mango"]
+  },
+  {
+    "id": "food_croissant",
+    "category": "food",
+    "secret": "Croissant",
+    "imposter_hint": "a flaky bakery item",
+    "chaos_alt": "Brioche",
+    "forbidden": ["croissant"]
+  },
+  {
+    "id": "food_taco",
+    "category": "food",
+    "secret": "Taco",
+    "imposter_hint": "a handheld savory dish",
+    "chaos_alt": "Burrito",
+    "forbidden": ["taco"]
+  },
+  {
+    "id": "food_pancake",
+    "category": "food",
+    "secret": "Pancake",
+    "imposter_hint": "a warm breakfast food",
+    "chaos_alt": "Waffle",
+    "forbidden": ["pancake"]
+  },
+  {
+    "id": "animal_penguin",
+    "category": "animal",
+    "secret": "Penguin",
+    "imposter_hint": "a bird",
+    "chaos_alt": "Ostrich",
+    "forbidden": ["penguin"]
+  },
+  {
+    "id": "animal_octopus",
+    "category": "animal",
+    "secret": "Octopus",
+    "imposter_hint": "a sea creature",
+    "chaos_alt": "Jellyfish",
+    "forbidden": ["octopus"]
+  },
+  {
+    "id": "animal_elephant",
+    "category": "animal",
+    "secret": "Elephant",
+    "imposter_hint": "a large land animal",
+    "chaos_alt": "Rhinoceros",
+    "forbidden": ["elephant"]
+  },
+  {
+    "id": "animal_owl",
+    "category": "animal",
+    "secret": "Owl",
+    "imposter_hint": "a nocturnal bird",
+    "chaos_alt": "Bat",
+    "forbidden": ["owl"]
+  },
+  {
+    "id": "animal_chameleon",
+    "category": "animal",
+    "secret": "Chameleon",
+    "imposter_hint": "a small reptile",
+    "chaos_alt": "Gecko",
+    "forbidden": ["chameleon"]
+  },
+  {
+    "id": "animal_dolphin",
+    "category": "animal",
+    "secret": "Dolphin",
+    "imposter_hint": "a marine mammal",
+    "chaos_alt": "Seal",
+    "forbidden": ["dolphin"]
+  },
+  {
+    "id": "animal_honeybee",
+    "category": "animal",
+    "secret": "Honeybee",
+    "imposter_hint": "a flying insect",
+    "chaos_alt": "Wasp",
+    "forbidden": ["honeybee", "bee"]
+  },
+  {
+    "id": "place_library",
+    "category": "place",
+    "secret": "Library",
+    "imposter_hint": "a quiet public building",
+    "chaos_alt": "Museum",
+    "forbidden": ["library"]
+  },
+  {
+    "id": "place_airport",
+    "category": "place",
+    "secret": "Airport",
+    "imposter_hint": "a transport hub",
+    "chaos_alt": "Train station",
+    "forbidden": ["airport"]
+  },
+  {
+    "id": "place_lighthouse",
+    "category": "place",
+    "secret": "Lighthouse",
+    "imposter_hint": "a coastal structure",
+    "chaos_alt": "Windmill",
+    "forbidden": ["lighthouse"]
+  },
+  {
+    "id": "place_volcano",
+    "category": "place",
+    "secret": "Volcano",
+    "imposter_hint": "a mountain-like landform",
+    "chaos_alt": "Glacier",
+    "forbidden": ["volcano"]
+  },
+  {
+    "id": "place_greenhouse",
+    "category": "place",
+    "secret": "Greenhouse",
+    "imposter_hint": "a place with plants",
+    "chaos_alt": "Botanical garden",
+    "forbidden": ["greenhouse"]
+  },
+  {
+    "id": "place_observatory",
+    "category": "place",
+    "secret": "Observatory",
+    "imposter_hint": "a scientific building",
+    "chaos_alt": "Planetarium",
+    "forbidden": ["observatory"]
+  },
+  {
+    "id": "job_astronaut",
+    "category": "job",
+    "secret": "Astronaut",
+    "imposter_hint": "a job that involves travel",
+    "chaos_alt": "Pilot",
+    "forbidden": ["astronaut"]
+  },
+  {
+    "id": "job_chef",
+    "category": "job",
+    "secret": "Chef",
+    "imposter_hint": "a job involving food",
+    "chaos_alt": "Baker",
+    "forbidden": ["chef"]
+  },
+  {
+    "id": "job_detective",
+    "category": "job",
+    "secret": "Detective",
+    "imposter_hint": "a job that solves problems",
+    "chaos_alt": "Journalist",
+    "forbidden": ["detective"]
+  },
+  {
+    "id": "job_firefighter",
+    "category": "job",
+    "secret": "Firefighter",
+    "imposter_hint": "an emergency responder",
+    "chaos_alt": "Paramedic",
+    "forbidden": ["firefighter", "fireman"]
+  },
+  {
+    "id": "job_architect",
+    "category": "job",
+    "secret": "Architect",
+    "imposter_hint": "a job involving buildings",
+    "chaos_alt": "Carpenter",
+    "forbidden": ["architect"]
+  },
+  {
+    "id": "object_umbrella",
+    "category": "object",
+    "secret": "Umbrella",
+    "imposter_hint": "something carried outdoors",
+    "chaos_alt": "Raincoat",
+    "forbidden": ["umbrella"]
+  },
+  {
+    "id": "object_compass",
+    "category": "object",
+    "secret": "Compass",
+    "imposter_hint": "a navigation tool",
+    "chaos_alt": "Telescope",
+    "forbidden": ["compass"]
+  },
+  {
+    "id": "object_piano",
+    "category": "object",
+    "secret": "Piano",
+    "imposter_hint": "a musical instrument",
+    "chaos_alt": "Violin",
+    "forbidden": ["piano"]
+  },
+  {
+    "id": "object_bicycle",
+    "category": "object",
+    "secret": "Bicycle",
+    "imposter_hint": "a way to get around",
+    "chaos_alt": "Skateboard",
+    "forbidden": ["bicycle", "bike"]
+  },
+  {
+    "id": "object_hourglass",
+    "category": "object",
+    "secret": "Hourglass",
+    "imposter_hint": "a timekeeping item",
+    "chaos_alt": "Sundial",
+    "forbidden": ["hourglass"]
+  },
+  {
+    "id": "object_lantern",
+    "category": "object",
+    "secret": "Lantern",
+    "imposter_hint": "a portable light source",
+    "chaos_alt": "Flashlight",
+    "forbidden": ["lantern"]
+  },
+  {
+    "id": "event_wedding",
+    "category": "event",
+    "secret": "Wedding",
+    "imposter_hint": "a celebration",
+    "chaos_alt": "Birthday party",
+    "forbidden": ["wedding"]
+  },
+  {
+    "id": "event_marathon",
+    "category": "event",
+    "secret": "Marathon",
+    "imposter_hint": "a sporting event",
+    "chaos_alt": "Triathlon",
+    "forbidden": ["marathon"]
+  },
+  {
+    "id": "event_eclipse",
+    "category": "event",
+    "secret": "Solar Eclipse",
+    "imposter_hint": "a sky event",
+    "chaos_alt": "Meteor shower",
+    "forbidden": ["eclipse"]
+  },
+  {
+    "id": "story_dragon",
+    "category": "story",
+    "secret": "Dragon",
+    "imposter_hint": "a fantasy creature",
+    "chaos_alt": "Unicorn",
+    "forbidden": ["dragon"]
+  },
+  {
+    "id": "story_phoenix",
+    "category": "story",
+    "secret": "Phoenix",
+    "imposter_hint": "a mythical bird",
+    "chaos_alt": "Griffin",
+    "forbidden": ["phoenix"]
+  }
+]

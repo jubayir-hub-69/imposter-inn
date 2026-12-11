@@ -1,0 +1,79 @@
+{
+  "match_start": [
+    "Four regulars pull up stools. Only three know tonight's secret.",
+    "The lanterns flicker. Cards are dealt and the bluffing begins.",
+    "The dealer seals the ledger on chain. No turning back now.",
+    "Fresh mugs on the table. Somebody here is faking it.",
+    "The tavern door latches shut. Let the questioning begin."
+  ],
+  "question_round": [
+    "Round {round} begins. Eyes narrow across the wooden table.",
+    "Time for round {round} of questions. Watch who dodges.",
+    "Round {round} is underway. Every clue is a double-edged sword.",
+    "{name} slides a question scroll across the oak.",
+    "{name} puts {target} on the spot."
+  ],
+  "smooth_answer": [
+    "That answer was a little too smooth, {name}.",
+    "{name} suddenly changes the subject.",
+    "{name} answers fast, almost like it was rehearsed.",
+    "A tidy reply from {name}. Too tidy, maybe.",
+    "{name} smiles behind the mug and dodges the specifics."
+  ],
+  "long_thought": [
+    "{name} is sweating.",
+    "{name} is running through five backup stories in silence.",
+    "The gears are turning loudly inside {name}'s head.",
+    "{name} stares into the lantern flame, choosing every word.",
+    "{name} looks calm on the outside, frantic on the inside."
+  ],
+  "suspicion_spike": [
+    "Three fingers point at {name}.",
+    "Heat rises fast on {name} after that round.",
+    "The table is starting to lock onto {name}.",
+    "Suspicion jumps sharply toward {name}.",
+    "Whispers around the table all circle back to {name}.",
+    "{name} just became the main attraction at this table."
+  ],
+  "discussion_start": [
+    "Questions are over. Now the real accusations fly.",
+    "Discussion round {round}. Everyone is suddenly an expert.",
+    "Voices rise around the lantern for discussion round {round}.",
+    "Time to compare notes. Nobody trusts anybody."
+  ],
+  "fallback": [
+    "{name} freezes mid-sentence and mutters into a mug.",
+    "{name} lost the thread for a second there.",
+    "An awkward silence from {name}. The table notices.",
+    "{name} clears their throat and lets the clock run out."
+  ],
+  "vote_reveal": [
+    "The room goes quiet. Votes are in.",
+    "Hands rise above the table. Judgment time.",
+    "No more talking. The tavern points its finger.",
+    "The ledger locks the votes. Spotlight on the accused."
+  ],
+  "leak_detected": [
+    "{name} spilled the beans.",
+    "Oops. {name} said the quiet part out loud.",
+    "The referee flags {name} for letting a forbidden word slip.",
+    "Loose lips at the tavern: {name} gave the game away."
+  ],
+  "insiders_win": [
+    "Caught red-handed. {name} could not talk out of this one.",
+    "The insiders nail it. {name} is escorted from the tavern.",
+    "Bluff shattered. The table saw right through {name}.",
+    "The ledger settles: insiders take the round."
+  ],
+  "imposter_win": [
+    "{name} fooled the whole room and walked out grinning.",
+    "Clean getaway. {name} talked circles around the table.",
+    "Wrong target! {name} escapes untouched.",
+    "The bluff holds on chain. {name} owns the tavern tonight."
+  ],
+  "tie_imposter_win": [
+    "A split vote! In the confusion, {name} slips out the back door.",
+    "Deadlock at the table. Ties favor the liar, and {name} wins.",
+    "Nobody could agree, and {name} laughs all the way to the door."
+  ]
+}

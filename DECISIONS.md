@@ -1,0 +1,105 @@
+# Imposter Inn - Architecture Decisions and Verification Log
+
+All differences between the initial build guide and live official Gno.land documentation / `onyx-1` chain behavior, plus Day-1 Spike measurements and frozen v1 decisions, are logged here.
+
+---
+
+## Decision 1: Target Chain, Toolchain Version Pinning, and Live Network Endpoints (2026-12-11)
+
+- **Target chain**: `onyx-1` (`https://rpc.onyx.testnets.gno.land:443`).
+- **Live binary version**: `v1.8.1-rc.1` (commit `296f29ac3`, identical commit to mainnet `v1.8.1`).
+- **Confirmed endpoints** (previously UNVERIFIED in Section 6.1 and Section 13):
+  - `GNO_GNOWEB_URL=https://onyx.testnets.gno.land` (verified 200 OK)
+  - `GNO_INDEXER_URL=https://indexer.onyx.testnets.gno.land/graphql/query` (verified GraphQL query endpoint)
+  - Automatic package approval dashboard: `https://gpas.onyx.testnets.gno.land`
+  - Automatic testnet agent faucet: `https://faucet-agent.onyx.testnets.gno.land` (`GET /limits` -> `50,000,000 ugnot` = 50 GNOT per address per 24h; `POST /fund`)
+- **Canonical tx encoding**: From `v1.8.0` onward, `onyx-1` rejects non-canonical transaction bytes (`tx decode error`). All Gno CLI tools (`gno`, `gnokey`) are built from `github.com/gnolang/gno@v1.8.1-rc.1`, and the Go orchestrator (`go.mod`) will pin `github.com/gnolang/gno` to `v1.8.1` (or `v1.8.1-rc.1`). Go toolchain: `go1.27.5` (`>= 1.25` required).
+- **Staging chain**: `rpc.staging.gno.land` DNS does not resolve (confirmed down since 2026-07-10); never used.
+
+---
+
+## Decision 2: Inert Package Submission Policy and CLA Gate on `onyx-1` (2026-12-11)
+
+- **Discovery**: `params/vm:p:code_submission_policy` on `onyx-1` is `"inert"`. Calling `gnokey maketx addpkg` parks the package first; the automatic oracle (`gpao`) type-checks, preprocesses, and enables it via `MsgEnablePackage`.
+- **Measured enable latency**: `34.4s` on the Day-1 Spike (`poll 09` via `vm/qpkgmeta_json` transitioning from `inert` to `live`).
+- **Critical implication**: Simulation (`-simulate`) does NOT type-check packages on an inert chain. Therefore:
+  1. Every realm MUST pass local `gno fmt`, `gno lint`, and `gno test` with the `v1.8.1-rc.1` binary before deploy.
+  2. `scripts/deploy.sh` MUST poll `vm/qpkgmeta_json` until `status == "live"` before verifying `vm/qrender` or running seed calls.
+- **MsgRun**: Allowlisted (`run_not_allowed`) on `onyx-1`; all on-chain actions use deployed realms + `MsgCall`.
+- **CLA gate**: Live query to `gno.land/r/sys/cla` on 2026-12-11 reports `CLA enforcement is currently DISABLED`.
+
+---
+
+## Decision 3: Verified Gno v1.8.1 Syntax, Stdlibs, and Interrealm v2 Patterns (2026-12-11)
+
+Verified by compiling, testing, and deploying `realm/spike` (`gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/spike`) on live `onyx-1`:
+
+1. **Crossing functions & caller auth**:
+   - Crossing entrypoints declare `cur realm` as first parameter (`func StorePayload(cur realm, ...)`).
+   - Non-crossing helper authentication uses `func requireOperator(_ int, rlm realm) address` with explicit `if !rlm.IsCurrent() { panic("invalid realm") }`, `if !rlm.Previous().IsUserCall() { panic("direct user call only") }`, and `rlm.Previous().Address()`.
+   - Direct EOA check (`IsUserCall()`) rejects both intermediate code realms (`/r/`) and ephemeral `MsgRun` realms (`/e/`).
+   - `init()` captures the deployer address via `unsafe.OriginCaller()` in its own `init.gno` file (keeping `chain/runtime/unsafe` completely absent from files that declare `cur realm` crossing functions, per the Gno AI Contract Review Guide).
+2. **AVL Tree API (`gno.land/p/nt/avl/v0`)**:
+   - `tree.Get(key)` returns a single `any` (`nil` if absent), NOT `(any, bool)`.
+   - `tree.Has(key)` returns `bool`; `tree.Set(key, val)` returns `bool`; `tree.Remove(key)` returns `(any, bool)`.
+3. **Markdown sanitization (`gno.land/p/nt/markdown/sanitize/v0`)**:
+   - Every user/LLM/path-derived value rendered in `Render(path)` is wrapped once at output: `sanitize.InlineText(...)` for headings/inline text and `sanitize.TableCell(...)` for markdown tables (verified `ten-kb-test` -> `ten\-kb\-test` and `utf8|pipe` -> `utf8\|pipe`).
+   - Escape literal `$` -> `\$` on untrusted text in `Render()` to avoid unintended gnoweb MathML rendering.
+4. **Stdlib & `/p/nt/` imports verified on `onyx-1`**:
+   - Stdlib: `crypto/sha256`, `encoding/hex`, `encoding/csv`, `strings`, `strconv`, `unicode/utf8`, `time`, `sort`, `chain`, `chain/runtime`, `chain/runtime/unsafe` (init only), `testing`.
+   - On-chain `/p/nt/`: `gno.land/p/nt/avl/v0`, `gno.land/p/nt/markdown/sanitize/v0`, `gno.land/p/nt/mux/v0`, `gno.land/p/nt/seqid/v0`, `gno.land/p/nt/ufmt/v0`, `gno.land/p/nt/testutils/v0`.
+5. **Cross-realm panic testing**:
+   - Regular `defer/recover()` does NOT catch panics crossing a realm boundary (Interrealm v2 §9). Unit tests for panicking crossing calls use `revive(func() { ... })` (or `uassert.AbortsWithMessage`).
+   - `testing.SetRealm(...)` scopes only to the calling frame and is always called directly in each test function, never wrapped in a helper.
+6. **Windows local dev cache note**:
+   - Upstream `gno v1.8.1-rc.1` `load_matches.go:51` uses `filepath.Rel` without `filepath.ToSlash` on Windows, causing `modcache` downloads to fail with backslash paths. Using `realm/gnowork.toml` with gitignored local workspace copies of `v1.8.1-rc.1` `/p/nt/` packages under `realm/.gno-deps/` bypasses `modcache` cleanly and keeps `gno fmt`, `gno lint`, and `gno test` 100% green on Windows (while Linux VPS/CI can also use `gno mod download`).
+
+---
+
+## Decision 4: Day-1 Spike Live Measurements on `onyx-1` (2026-12-11)
+
+Throwaway realm deployed to: `gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/spike`
+Gnoweb URL: `https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/spike` (HTTP 200 verified)
+
+| Action | Tx Hash | Height | Gas Used | Gas Wanted | Gas Fee Paid | Storage Delta | Storage Deposit / Refund | Notes |
+|---|---|---|---|---|---|---|---|---|
+| `addpkg` (deploy) | `Gi3e2p0ar/rznyVZKUKgs2/Ix3RZaAP+fZr4qsWTdN4=` | `1775746` | `11,123,578` | `20,000,000` | `20,000 ugnot` | `17,761 bytes` | `1,776,100 ugnot` locked at GPAS enable | GPAS enabled (`inert -> live`) in `34.4s` |
+| `StorePayload` (10,240 B) | `nIVSiiKiY7tG62WQ8J8ee2agE8JVkOmpzmChoUjeGpA=` | `1775755` | `26,130,278` | `40,000,000` | `40,000 ugnot` | `+13,595 bytes` | `1,359,500 ugnot` locked | Stored 10 KB + SHA-256 + `SpikeStored` event |
+| `StorePayload` (189 B) | `NDMcsr1BP32Xnhl/waPWQJz3WI5G0ALL+FPrSLYBcNM=` | `1775758` | `6,835,445` | `10,000,000` | `10,000 ugnot` | `+5,469 bytes` | `546,900 ugnot` locked | 2 separate `avl.Tree` inserts + struct overhead |
+| `ClearPayload(1)` | `sDUT4HU0uPIrHRdf+Cwx76u7U3QXiVOPqCmJBCdHWgc=` | `1775760` | `5,381,562` | `10,000,000` | `10,000 ugnot` | `-12,235 bytes` | `1,223,500 ugnot` **refunded** | Confirmed `refund_withheld: false` on `onyx-1` |
+| Unauth `StorePayload` (`agent1`, simulate) | (simulated) | `0` | `1,549,580` | `5,000,000` | `0` | `0` | `0` | Rejected with `VM panic: operator only` |
+
+Live chain parameters verified:
+- `auth/gasprice`: `1ugnot / 1000gas` (note: full `--gas-fee` is deducted with no unused-gas refund).
+- `params/vm:p:storage_price`: `100ugnot` per byte (1 GNOT per 10 KB).
+- `params/vm:p:default_deposit`: `100,000,000 ugnot` (100 GNOT cap per tx).
+- `params/bank:p:restricted_denoms`: `[]` (refunds enabled).
+- `vm/qeval_json`: verified returning Amino JSON for value-copy struct `GetSummary()`.
+
+---
+
+## Decision 5: Frozen Storage Strategy, Gas Defaults, Text Cap, and Deadlines (v1)
+
+Based directly on the Day-1 Spike measurements:
+
+1. **Storage strategy (bounded recent transcripts + permanent stats + full chain events)**:
+   - Store `Msgs []Msg` as a value slice (NOT `[]*Msg`) inside each `Table` to avoid 52 separate per-message heap `ObjectID` overheads.
+   - Keep full on-chain transcripts (`Msgs`) in state for the **most recent 30 settled tables** (ring-buffer window `MaxStoredTranscripts = 30`).
+   - When `Reveal` settles table `N > 30`, automatically prune `table[N - 30].Msgs = nil` and set `TranscriptPruned = true`. Because `onyx-1` refunds storage deposits (`refund_withheld: false`), each prune reclaims ~1.3–1.5 GNOT back to the caller, keeping ongoing storage cost bounded forever while preserving:
+     - All 30 most recent full transcripts viewable directly on gnoweb (`table/<id>`).
+     - Permanent metadata (`Seats`, `Mode`, `Commit`, `Reveal`, `Result`, `Votes`, `Polls`) for every table.
+     - Permanent aggregated leaderboard stats across all tables.
+     - Permanent full transcripts in on-chain ABCI `chain.Emit` events (`QuestionAsked`, `AnswerGiven`, `MessagePosted`).
+2. **Gas defaults (revised upward from `.env.example` placeholder based on measured usage)**:
+   - Regular seat calls (`Ask`, `Answer`, `Say`, `SubmitPoll`, `CastVote`): `gas-wanted = 8,000,000`, `gas-fee = 8,000ugnot` (orchestrator sizes dynamically or applies safe margin over live `auth/gasprice`).
+   - `CreateTable` and `Reveal`: `gas-wanted = 15,000,000`, `gas-fee = 15,000ugnot`, `max-deposit = 5,000,000ugnot`.
+   - `addpkg` (realm deploy): `gas-wanted = 25,000,000`, `gas-fee = 25,000ugnot`, `max-deposit = 10,000,000ugnot`.
+3. **Text validation**:
+   - Trimmed non-empty string, maximum **200 runes** (`utf8.RuneCountInString(s) <= 200`) and **800 bytes** (`len(s) <= 800`), rejecting ASCII control characters (`r < 32 || r == 127`). Tested with multi-byte UTF-8 text.
+4. **Deadlines**:
+   - Block timestamp (`time.Now().Unix()`), deterministic across validators in GnoVM. Default step deadline = **180 seconds** (3 minutes), refreshed on every valid phase transition/action, checked lazily by `AbortStale` and action functions.
+5. **Commitment `tableID` strategy**:
+   - Include `tableID` in the canonical hash (`v1|<tableID>|<mode>|<imposterSeat>|<secret>|<hintOrAlt>|<forbiddenCSV>|<personalitiesCSV>|<salt>`).
+   - The orchestrator acquires the dealer signer queue lock, reads `NextTableID()`, computes `commit`, calls `CreateTable`, and waits for confirmation before releasing the lock for the next `CreateTable`, guaranteeing zero ID race conditions.
+6. **OpenRouter roster**:
+   - 8 verified live models (5 `strong`, 3 `contrast`) validated by `scripts/pick_roster.sh` on 2026-12-11, all supporting JSON output and priced well under `$0.50/M` input and `$1.00/M` output (average ~$0.06/M input, ~$0.16/M output). Reasoning will be explicitly disabled/minimized in API requests.

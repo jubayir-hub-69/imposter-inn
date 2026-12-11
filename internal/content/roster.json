@@ -1,0 +1,74 @@
+[
+  {
+    "id": "deepseek-v41-flash",
+    "label": "DeepSeek V4.1 Flash",
+    "slug": "deepseek/deepseek-v4.1-flash",
+    "tier": "strong",
+    "maxTokens": 220,
+    "mascot": "barkeep_bot",
+    "nickname": "Barnaby Flash"
+  },
+  {
+    "id": "deepseek-v4-flash",
+    "label": "DeepSeek V4 Flash",
+    "slug": "deepseek/deepseek-v4-flash",
+    "tier": "strong",
+    "maxTokens": 220,
+    "mascot": "hooded_cat",
+    "nickname": "Whiskers V4"
+  },
+  {
+    "id": "gpt-41-nano",
+    "label": "GPT-4.1 Nano",
+    "slug": "openai/gpt-4.1-nano",
+    "tier": "strong",
+    "maxTokens": 220,
+    "mascot": "goggles_tinker",
+    "nickname": "Madame Tokens"
+  },
+  {
+    "id": "gemini-25-flash-lite",
+    "label": "Gemini 2.5 Flash Lite",
+    "slug": "google/gemini-2.5-flash-lite",
+    "tier": "strong",
+    "maxTokens": 220,
+    "mascot": "lantern_owl",
+    "nickname": "Pip Lantern"
+  },
+  {
+    "id": "qwen-37-flash",
+    "label": "Qwen 3.7 Flash",
+    "slug": "qwen/qwen3.7-flash",
+    "tier": "strong",
+    "maxTokens": 220,
+    "mascot": "sleepy_mage",
+    "nickname": "Master Qwen"
+  },
+  {
+    "id": "llama-31-8b",
+    "label": "Llama 3.1 8B",
+    "slug": "meta-llama/llama-3.1-8b-instruct",
+    "tier": "contrast",
+    "maxTokens": 220,
+    "mascot": "bearded_dwarf",
+    "nickname": "Old Gearhart"
+  },
+  {
+    "id": "mistral-nemo",
+    "label": "Mistral Nemo",
+    "slug": "mistralai/mistral-nemo",
+    "tier": "contrast",
+    "maxTokens": 220,
+    "mascot": "pirate_fox",
+    "nickname": "Captain Nemo"
+  },
+  {
+    "id": "gemma-3-12b",
+    "label": "Gemma 3 12B",
+    "slug": "google/gemma-3-12b-it",
+    "tier": "contrast",
+    "maxTokens": 220,
+    "mascot": "hooded_bard",
+    "nickname": "Jolly Gemma"
+  }
+]
