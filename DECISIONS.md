@@ -146,4 +146,19 @@ Completed full security review of `realm/imposterinn/` against the Gno Security 
 - **Block Height**: `1777567` | **Gas Used**: `105,478,500` / `135,000,000` | **GPAS `inert -> live`**: `33.0s`
 - **Clean State Policy**: Kept completely clean (0 fake/scripted matches) so on-chain leaderboards record only real LLM matches once `OPENROUTER_API_KEY` is added. Live dev testing continues against `.../imposterinn/v0`.
 
+---
+
+## Decision 8: Phase 4 Live Redeploy Drill & Supply-Chain Verification (2026-12-11)
+
+Executed the mandatory Section 16 redeploy drill end-to-end on live `onyx-1` using `scripts/deploy.sh` with a fresh operator address (`g17a7lqxppj65lf6nae9e8mju2cnqrwparnfxjrm`) and fresh realm path (`gno.land/r/g17a7lqxppj65lf6nae9e8mju2cnqrwparnfxjrm/imposterinn`):
+
+- **Run #1 (fresh full build, tests, embedded binary, `addpkg`, GPAS `inert -> live`, `vm/qrender`, gnoweb HTTP 200, env update)**: **`68s` (1.13 minutes — target `< 15 minutes`)**.
+  - Tx Hash: `pzUW2xvaVoMFqe/IBJgysPIZhNzRdKrFejVs49J5ZuE=` (Height `1778178`, Gas Used `105,477,446`).
+  - Verified HTTP 200 on `https://onyx.testnets.gno.land/r/g17a7lqxppj65lf6nae9e8mju2cnqrwparnfxjrm/imposterinn`.
+- **Run #2 (idempotency check against exact same path)**: **`20s`** — cleanly detected live realm (`skipping addpkg (idempotent)`), re-verified `vm/qrender` and gnoweb HTTP 200.
+- **Cross-platform note discovered & fixed during drill**: Upstream `tm2` `IOImpl.readLine()` strips only `\n` (not `\r`). `scripts/deploy.sh` pipes LF natively (standard Linux VPS) and falls back to CRLF on Windows Git Bash (`Windows_NT`) if a local keybase was encrypted via Windows text mode.
+- **Supply-chain & hygiene checks**: `npm audit --audit-level=moderate` = `0 vulnerabilities`; `scripts/secret_scan.sh` = `OK (0 secrets)`; emoji scan = `0 hits`.
+- **Remaining post-API-key items**: Once `OPENROUTER_API_KEY` is added to `.env`, run 1-3 real LLM verification matches, deploy to production VPS via `deploy/VPS_SETUP.md`, run `scripts/seed_matches.sh --count 30`, record the 60-90s demo video, and submit to DoraHacks.
+
+
 
