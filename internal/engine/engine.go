@@ -541,7 +541,8 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 	emit("settled", map[string]any{
 		"accused":     accused,
 		"insidersWin": insidersWin,
-		"votes":       voteCounts[:],
+		"votes":       votes[:],
+		"voteCounts":  voteCounts[:],
 		"txHashes":    txHashes,
 		"tableUrl":    tableURL,
 		"explorerUrl": explorerURL,

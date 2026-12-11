@@ -23,6 +23,11 @@ import (
 	"imposter-inn/internal/config"
 )
 
+type ctypesStatus struct {
+	Network           string
+	LatestBlockHeight int64
+}
+
 type TxResult struct {
 	Hash    string
 	Height  int64
@@ -54,7 +59,7 @@ func NewClient(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*C
 	if logger == nil {
 		logger = slog.Default()
 	}
-	rpc, err := rpcclient.NewHTTPClient(cfg.GnoRPCURL)
+	rpc, err := rpcclient.NewHTTPClient(cfg.GnoRPCURL, rpcclient.WithRequestTimeout(20*time.Second))
 	if err != nil {
 		return nil, fmt.Errorf("create gno rpc client: %w", err)
 	}
@@ -68,16 +73,35 @@ func NewClient(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*C
 		gasPriceD: 1000,
 	}
 
-	// 1. Verify chain ID against live RPC status (mandatory startup guard).
-	status, err := rpc.Status(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("query rpc status: %w", err)
+	// 1. Verify chain ID against live RPC status (mandatory startup guard, retry transient network hiccups).
+	var status *ctypesStatus
+	var statusErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		st, err := rpc.Status(ctx, nil)
+		if err == nil {
+			status = &ctypesStatus{
+				Network:           st.NodeInfo.Network,
+				LatestBlockHeight: st.SyncInfo.LatestBlockHeight,
+			}
+			statusErr = nil
+			break
+		}
+		statusErr = err
+		if attempt < 2 {
+			logger.Warn("rpc status transient error, retrying", "attempt", attempt+1, "err", err)
+			if err := SleepWithContext(ctx, 1500*time.Millisecond); err != nil {
+				return nil, err
+			}
+		}
 	}
-	liveChainID := status.NodeInfo.Network
+	if statusErr != nil || status == nil {
+		return nil, fmt.Errorf("query rpc status: %w", statusErr)
+	}
+	liveChainID := status.Network
 	if liveChainID != cfg.GnoChainID {
 		return nil, fmt.Errorf("chain ID mismatch: config GNO_CHAIN_ID=%q, rpc live network=%q", cfg.GnoChainID, liveChainID)
 	}
-	logger.Info("connected to gno chain", "chain_id", liveChainID, "height", status.SyncInfo.LatestBlockHeight)
+	logger.Info("connected to gno chain", "chain_id", liveChainID, "height", status.LatestBlockHeight)
 
 	// 2. Refresh live gas price (best-effort; falls back to 1ugnot/1000gas floor).
 	c.refreshGasPrice()
@@ -153,7 +177,17 @@ func (c *Client) checkStartupBalances() error {
 	}
 
 	for _, q := range all {
-		coins, _, err := q.client.QueryBalance(q.addr)
+		var coins std.Coins
+		var err error
+		for attempt := 0; attempt < 3; attempt++ {
+			coins, _, err = q.client.QueryBalance(q.addr)
+			if err == nil {
+				break
+			}
+			if attempt < 2 {
+				time.Sleep(time.Second)
+			}
+		}
 		if err != nil {
 			return fmt.Errorf("query balance for %s (%s): %w", q.role, q.addr.String(), err)
 		}

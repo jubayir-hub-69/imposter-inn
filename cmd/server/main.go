@@ -2,24 +2,33 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
+	"imposter-inn/internal/api"
 	"imposter-inn/internal/chain"
 	"imposter-inn/internal/config"
 	"imposter-inn/internal/content"
 	"imposter-inn/internal/engine"
+	"imposter-inn/internal/llm"
 	"imposter-inn/internal/store"
+	webassets "imposter-inn/web"
 )
 
 func main() {
 	envFile := flag.String("env", ".env", "path to optional .env file")
 	fakeMatch := flag.Bool("fake-match", false, "run one scripted fake-agent match on the configured Gno chain and exit")
+	scriptedAgents := flag.Bool("scripted-agents", false, "run the HTTP server with deterministic scripted agents instead of live LLM API calls (for offline/pre-key E2E testing)")
 	mode := flag.String("mode", engine.ModeKnowing, "match mode for --fake-match (knowing or chaos)")
 	realmOverride := flag.String("realm", "", "optional GNO_REALM_PATH override")
+	webDir := flag.String("web-dir", "./web/dist", "directory of built static web assets (ignored when built with -tags embedweb)")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -110,5 +119,83 @@ func main() {
 		return
 	}
 
-	logger.Info("orchestrator core ready (HTTP/SSE server wired in Phase 3)", "realm", cfg.GnoRealmPath, "chain_id", cfg.GnoChainID)
+	llmClient := llm.NewClient(cfg, st, logger)
+	var provider engine.AgentProvider = llmClient
+	if *scriptedAgents {
+		logger.Warn("running HTTP server with --scripted-agents provider (no external LLM calls)")
+		sp := engine.NewScriptedProvider()
+		sp.TargetImposter = 2
+		sp.CauseLeakSeat = 1
+		provider = sp
+	} else {
+		// Validate roster slugs & populate pricing on startup (best-effort; never crashes if catalog unreachable).
+		vctx, vcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		missing, verr := llmClient.ValidateRosterSlugs(vctx, bundle.Roster)
+		vcancel()
+		if verr != nil {
+			logger.Warn("could not validate roster slugs against provider catalog at startup", "err", verr)
+		} else if len(missing) > 0 {
+			logger.Warn("some roster slugs were not found in live provider catalog", "missing", missing)
+		} else {
+			logger.Info("all 8 roster model slugs verified against live catalog")
+		}
+		if !llmClient.IsConfigured() {
+			logger.Warn("OPENROUTER_API_KEY is empty; live Deal requests will gracefully return replay fallback until configured")
+		}
+	}
+
+	eng := engine.New(
+		bundle,
+		chainClient,
+		st,
+		provider,
+		cfg.MaxLLMCallsPerMatch,
+		time.Duration(cfg.MatchWallClockLimitSec)*time.Second,
+		logger,
+	)
+
+	apiSrv := api.NewServer(api.ServerOptions{
+		Config:       cfg,
+		Bundle:       bundle,
+		Store:        st,
+		Engine:       eng,
+		ChainQuery:   chainClient,
+		WebFS:        webassets.DistFS(*webDir),
+		LLMReady:     llmClient.IsConfigured(),
+		ScriptedMode: *scriptedAgents,
+		Logger:       logger,
+	})
+
+	addr := fmt.Sprintf(":%d", cfg.Port)
+	httpServer := &http.Server{
+		Addr:              addr,
+		Handler:           apiSrv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      0, // Required for long-lived SSE streams
+		IdleTimeout:       120 * time.Second,
+	}
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+	go func() {
+		logger.Info("imposter inn HTTP server listening",
+			"addr", addr,
+			"chain_id", cfg.GnoChainID,
+			"realm", cfg.GnoRealmPath,
+			"llm_ready", llmClient.IsConfigured(),
+			"scripted_mode", *scriptedAgents,
+		)
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("http server error", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	<-sigCh
+	logger.Info("shutting down imposter inn HTTP server")
+	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = httpServer.Shutdown(shutCtx)
 }
