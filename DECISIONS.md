@@ -123,3 +123,27 @@ Deployed Track A dev realm to `gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63
    - **Total wall-clock duration for all 70 signed txs (5 distinct keys)**: **`3m 26.3s`** (`206.3s`), comfortably under the Section 8.2 6-minute ceiling. Therefore all moves remain genuinely signed by each seat's own Gno key — the dealer-on-behalf fallback is NOT needed.
    - **On-chain verification confirmed**: `Imposter Seat = 2`, `Accused Seat = 2`, `Insiders Win = true`, `Leakers = [1]` ("Spilled the beans"), SHA-256 commit `a3e6ca8c75acd9af4dcef2d0dca821add241dc22ec80eefb8b72b61a8c3f3b3a` verified on chain.
 
+---
+
+## Decision 7: Phase 3 Security Audit & Final Clean Realm Deployment on `onyx-1` (2026-12-11)
+
+Completed full security review of `realm/imposterinn/` against the Gno Security Guide & Interrealm v2 checklist before deploying the immutable final realm path:
+
+### Audit Findings Addressed
+1. **Board-specific `MinGamesToRank` alignment (`render.gno`, `internal/api/leaderboard.go`, `LeaderboardScreen.tsx`)**:
+   - Fixed `collectBestLiarRows` and `collectAccidentalSurvivorRows` so ranking status checks the board-specific counter (`ImposterGames >= 5`) rather than total mode games (`Games >= 5`), preventing a seat with 1 imposter game from displaying as `Ranked`.
+   - Aligned `Sharpest Nose` across Realm `Render("")`, REST `/api/leaderboard`, and Web Chalkboard UI strictly to **Chaos Mode** vote accuracy (`CorrectVotes / TotalVotes`, minimum 5 votes to rank) per Section 3 & Section 4.
+2. **Strict slug & salt input validation (`imposterinn.gno`, `render.gno`)**:
+   - Added `validateSlug` on all 4 personality IDs and strict alphanumeric/hex character validation on `salt` (`32..128` chars) in `Reveal`.
+   - Removed inline backtick wrapping around `safeInline(...)` prose fields in `Render("table/<id>")` so escaped punctuation never displays literal backslashes inside code spans; backticks remain only on hex `Commit` and validated alphanumeric `Salt`.
+3. **RPC startup resilience (`internal/chain/client.go`)**:
+   - Configured `rpcclient.WithRequestTimeout(20*time.Second)` and bounded 3x startup retry on read-only `Status` and `QueryBalance` calls (never blind-retrying state-mutating `BroadcastTxCommit`).
+
+### Final Clean Realm Deployed on `onyx-1`
+- **Final Package Path**: `gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn`
+- **Gnoweb URL**: `https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn` (HTTP 200 verified)
+- **Deploy Tx Hash**: `t+0Kr06PQZkU7mGPSnVeoPsloSrCqy2Pw8TEl039f84=`
+- **Block Height**: `1777567` | **Gas Used**: `105,478,500` / `135,000,000` | **GPAS `inert -> live`**: `33.0s`
+- **Clean State Policy**: Kept completely clean (0 fake/scripted matches) so on-chain leaderboards record only real LLM matches once `OPENROUTER_API_KEY` is added. Live dev testing continues against `.../imposterinn/v0`.
+
+

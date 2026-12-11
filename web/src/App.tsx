@@ -7,7 +7,19 @@ import { LeaderboardScreen } from './components/LeaderboardScreen';
 import { ReplaysScreen } from './components/ReplaysScreen';
 import { AboutScreen } from './components/AboutScreen';
 import { SoundToggleIcon, TavernLanternSvg } from './components/art/PixelIcons';
-import { ROSTER } from './data/content';
+import { DEV_REALM_URL, EXPLORER_BASE_URL, ONYX_CHAIN_ID, ROSTER } from './data/content';
+import {
+  createLiveMatch,
+  fetchApiLeaderboard,
+  fetchApiReplayDetail,
+  fetchApiReplays,
+  fetchApiRoster,
+  fetchAppConfig,
+  type ApiLeaderboardData,
+  type ApiReplaySummary,
+  type ApiRosterAgent,
+  type PublicAppConfig,
+} from './engine/api';
 import { tavernAudio } from './engine/sound';
 import type {
   MatchEvent,
@@ -73,10 +85,45 @@ export function App() {
   const [activeEvents, setActiveEvents] = useState<MatchEvent[]>(
     initialMock?.fixture.events ?? KNOWING_FIXTURE.events,
   );
+  const [activeLiveMatchId, setActiveLiveMatchId] = useState<string | undefined>(undefined);
+  const [activeIsMock, setActiveIsMock] = useState<boolean>(true);
   const [matchNonce, setMatchNonce] = useState(0);
   const [muted, setMuted] = useState(() => tavernAudio.isMuted());
 
-  // Keep browser title synchronized with active screen
+  // Live backend state (null when running standalone Vite without Go server)
+  const [appConfig, setAppConfig] = useState<PublicAppConfig | null>(null);
+  const [apiRoster, setApiRoster] = useState<ApiRosterAgent[] | null>(null);
+  const [apiLeaderboard, setApiLeaderboard] = useState<ApiLeaderboardData | null>(null);
+  const [apiReplays, setApiReplays] = useState<ApiReplaySummary[]>([]);
+  const [dealBlocked, setDealBlocked] = useState<{ reason: string; replaySuggestion: string } | null>(null);
+  const [isDealing, setIsDealing] = useState(false);
+
+  const refreshLiveData = useCallback(async () => {
+    const [cfg, roster, board, reps] = await Promise.all([
+      fetchAppConfig(),
+      fetchApiRoster(),
+      fetchApiLeaderboard(),
+      fetchApiReplays(20),
+    ]);
+    if (cfg) {
+      setAppConfig(cfg);
+      if (cfg.killSwitch) {
+        setDealBlocked({
+          reason: 'Live deals are currently paused. Watch a featured on-chain replay!',
+          replaySuggestion: reps && reps.length > 0 ? reps[0].matchId : '',
+        });
+      }
+    }
+    if (roster) setApiRoster(roster);
+    if (board) setApiLeaderboard(board);
+    if (reps) setApiReplays(reps);
+  }, []);
+
+  useEffect(() => {
+    if (initialMock) return;
+    void refreshLiveData();
+  }, [initialMock, refreshLiveData]);
+
   useEffect(() => {
     const names: Record<ScreenName, string> = {
       home: 'Imposter Inn - AI Social Deduction on Gno.land',
@@ -89,6 +136,7 @@ export function App() {
   }, [screen, activeMatchTitle]);
 
   const handleToggleAgent = useCallback((agentId: string) => {
+    setDealBlocked(null);
     setSelectedIds((prev) => {
       if (prev.includes(agentId)) {
         return prev.filter((id) => id !== agentId);
@@ -101,6 +149,7 @@ export function App() {
   }, []);
 
   const handleRandomFour = useCallback(() => {
+    setDealBlocked(null);
     const copy = [...ROSTER];
     for (let i = copy.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -109,18 +158,56 @@ export function App() {
     setSelectedIds(copy.slice(0, 4).map((a) => a.id));
   }, []);
 
-  const handleDeal = useCallback(() => {
+  const handleDeal = useCallback(async () => {
     tavernAudio.unlock();
     tavernAudio.playBell();
+    setDealBlocked(null);
+
+    // If Go server is connected, create a real on-chain match via POST /api/matches!
+    if (appConfig) {
+      setIsDealing(true);
+      const res = await createLiveMatch(mode, selectedIds, detective);
+      setIsDealing(false);
+
+      if (res.ok) {
+        setActiveLiveMatchId(res.matchId);
+        setActiveIsMock(false);
+        setActiveMatchTitle(
+          mode === 'chaos' ? 'Chaos Table (Live on Gno.land)' : 'Liar Knows Table (Live on Gno.land)',
+        );
+        setActiveEvents([]);
+        setMatchNonce((n) => n + 1);
+        setScreen('match');
+        return;
+      }
+
+      if (res.rateLimited) {
+        setDealBlocked({
+          reason: res.reason,
+          replaySuggestion: res.replaySuggestion,
+        });
+        return;
+      }
+
+      setDealBlocked({
+        reason: `Could not open a live table right now (${res.error}). Enjoy a featured replay!`,
+        replaySuggestion: apiReplays[0]?.matchId || '',
+      });
+      return;
+    }
+
+    // Standalone Vite mock mode (no backend running)
     const base = mode === 'chaos' ? CHAOS_FIXTURE : KNOWING_FIXTURE;
     const remapped = remapFixtureSeats(base, selectedIds);
+    setActiveLiveMatchId(undefined);
+    setActiveIsMock(true);
     setActiveMatchTitle(
       mode === 'chaos' ? 'Chaos Table (Mock Deal)' : 'Liar Knows Table (Mock Deal)',
     );
     setActiveEvents(remapped);
     setMatchNonce((n) => n + 1);
     setScreen('match');
-  }, [mode, selectedIds]);
+  }, [appConfig, apiReplays, mode, selectedIds, detective]);
 
   const handleWatchFixture = useCallback((fixtureId: string, detectiveOverride?: boolean) => {
     tavernAudio.unlock();
@@ -129,11 +216,32 @@ export function App() {
     if (detectiveOverride !== undefined) {
       setDetective(detectiveOverride);
     }
+    setActiveLiveMatchId(undefined);
+    setActiveIsMock(true);
     setActiveMatchTitle(found.title);
     setActiveEvents(found.events);
     setMatchNonce((n) => n + 1);
     setScreen('match');
   }, []);
+
+  const handleWatchApiReplay = useCallback(async (matchId: string, detectiveOverride?: boolean) => {
+    tavernAudio.unlock();
+    tavernAudio.playBell();
+    const detail = await fetchApiReplayDetail(matchId);
+    if (!detail || !detail.events || detail.events.length === 0) {
+      handleWatchFixture('mock-knowing-001', detectiveOverride);
+      return;
+    }
+    if (detectiveOverride !== undefined) {
+      setDetective(detectiveOverride);
+    }
+    setActiveLiveMatchId(undefined);
+    setActiveIsMock(false);
+    setActiveMatchTitle(`On-Chain Table #${detail.match.tableId} Replay`);
+    setActiveEvents(detail.events);
+    setMatchNonce((n) => n + 1);
+    setScreen('match');
+  }, [handleWatchFixture]);
 
   const handleToggleMute = () => {
     const next = tavernAudio.toggleMute();
@@ -193,12 +301,22 @@ export function App() {
             mode={mode}
             detective={detective}
             replays={ALL_FIXTURES}
+            apiReplays={apiReplays}
+            apiRoster={apiRoster}
+            apiLeaderboard={apiLeaderboard}
+            appConfig={appConfig}
+            dealBlocked={dealBlocked}
+            isDealing={isDealing}
             onToggleAgent={handleToggleAgent}
             onRandomFour={handleRandomFour}
-            onModeChange={setMode}
+            onModeChange={(m) => {
+              setMode(m);
+              setDealBlocked(null);
+            }}
             onDetectiveChange={setDetective}
-            onDeal={handleDeal}
+            onDeal={() => void handleDeal()}
             onWatchFixture={handleWatchFixture}
+            onWatchApiReplay={(id, det) => void handleWatchApiReplay(id, det)}
             onNavigate={setScreen}
           />
         )}
@@ -208,23 +326,34 @@ export function App() {
             key={matchNonce}
             title={activeMatchTitle}
             allEvents={activeEvents}
+            liveMatchId={activeLiveMatchId}
+            realmUrl={appConfig?.realmUrl || DEV_REALM_URL}
+            explorerBaseUrl={appConfig?.explorerUrl || EXPLORER_BASE_URL}
+            chainId={appConfig?.chainId || ONYX_CHAIN_ID}
             detectiveInitial={detective}
-            isMock
-            onBackHome={() => setScreen('home')}
-            onRematch={handleDeal}
+            isMock={activeIsMock}
+            onBackHome={() => {
+              setActiveLiveMatchId(undefined);
+              setScreen('home');
+              if (!initialMock) void refreshLiveData();
+            }}
+            onRematch={() => void handleDeal()}
+            onMatchSettled={() => void refreshLiveData()}
           />
         )}
 
-        {screen === 'leaderboard' && <LeaderboardScreen />}
+        {screen === 'leaderboard' && <LeaderboardScreen apiData={apiLeaderboard} />}
 
         {screen === 'replays' && (
           <ReplaysScreen
             replays={ALL_FIXTURES}
+            apiReplays={apiReplays}
             onWatchFixture={(id, det) => handleWatchFixture(id, det)}
+            onWatchApiReplay={(id, det) => void handleWatchApiReplay(id, det)}
           />
         )}
 
-        {screen === 'about' && <AboutScreen />}
+        {screen === 'about' && <AboutScreen appConfig={appConfig} />}
       </main>
     </div>
   );

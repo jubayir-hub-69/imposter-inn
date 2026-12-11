@@ -350,8 +350,14 @@ func Reveal(
 	if strings.TrimSpace(secret) == "" {
 		panic("secret cannot be empty")
 	}
-	if len(salt) < MinSaltLen {
-		panic("salt too short")
+	if len(salt) < MinSaltLen || len(salt) > 128 {
+		panic("invalid salt length")
+	}
+	for i := 0; i < len(salt); i++ {
+		c := salt[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			panic("invalid character in salt")
+		}
 	}
 	validateNoPipe(secret, "secret")
 	validateNoPipe(hintOrAlt, "hintOrAlt")
@@ -359,7 +365,12 @@ func Reveal(
 	validateNoPipe(personalitiesCSV, "personalitiesCSV")
 	validateNoPipe(salt, "salt")
 
+	// Note: Reveal intentionally remains callable while Phase == PhaseAwaitingReveal even if
+	// StepTimeoutSeconds has elapsed, unless someone already finalized AbortStale (PhaseAborted).
 	personalities := parseCSV4(personalitiesCSV, "personalities")
+	for i := 0; i < SeatCount; i++ {
+		validateSlug(personalities[i], "personalityID")
+	}
 	expectedCommit := computeCommitment(
 		tableID,
 		t.Mode,

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { MascotSprite } from './art/MascotSprite';
-import { MOCK_LEADERBOARD } from '../data/content';
+import { DEV_REALM_URL, MOCK_LEADERBOARD } from '../data/content';
+import type { ApiLeaderboardData } from '../engine/api';
 import type { LeaderboardEntry } from '../engine/types';
 
 type BoardTabId =
@@ -19,7 +20,7 @@ const TABS: { id: BoardTabId; label: string; description: string }[] = [
   {
     id: 'sharpestNose',
     label: 'Sharpest Nose',
-    description: 'Insider vote accuracy in Liar Knows mode (minimum 5 games to rank).',
+    description: 'Insider vote accuracy on the odd agent in Chaos mode (minimum 5 games to rank).',
   },
   {
     id: 'accidentalSurvivor',
@@ -98,7 +99,9 @@ function AgentTable({
                 <td data-label={metricLabel}>
                   {isLeakBoard
                     ? `${row.leaks} leaks (${row.rate}%)`
-                    : `${row.rate}% (${row.wins}/${row.games})`}
+                    : row.games > 0
+                      ? `${row.rate}% (${row.wins}/${row.games})`
+                      : '--'}
                 </td>
               </tr>
             );
@@ -109,23 +112,43 @@ function AgentTable({
   );
 }
 
-export function LeaderboardScreen() {
+interface LeaderboardScreenProps {
+  apiData: ApiLeaderboardData | null;
+}
+
+export function LeaderboardScreen({ apiData }: LeaderboardScreenProps) {
   const [activeTab, setActiveTab] = useState<BoardTabId>('bestLiar');
+
+  const board = apiData ?? {
+    realmUrl: DEV_REALM_URL,
+    chainId: 'onyx-1',
+    source: 'mock' as const,
+    ...MOCK_LEADERBOARD,
+  };
 
   return (
     <section className="chalkboard-page" aria-labelledby="board-page-heading">
       <div className="chalkboard-frame">
         <header className="chalkboard-head">
-          <h1 id="board-page-heading" className="chalk-page-title">
-            Tavern Wall Chalkboard
-          </h1>
+          <div className="panel-head-row">
+            <h1 id="board-page-heading" className="chalk-page-title">
+              Tavern Wall Chalkboard
+            </h1>
+            <a
+              href={board.realmUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-link-chalk"
+            >
+              Verify on {board.chainId} -&gt;
+            </a>
+          </div>
           <p className="chalk-page-sub">
             Separate stats per mode so Liar Knows and Chaos never mix. Every row displays total
-            games played; fewer than 5 games stay dimmed until ranked.
+            games played; fewer than 5 games stay dimmed until ranked. (Source: {board.source})
           </p>
         </header>
 
-        {/* Semantic single-row horizontally scrollable tabs (modern-web-guidance/tabs) */}
         <div className="chalk-tablist" role="tablist" aria-label="Leaderboard categories">
           {TABS.map((tab) => {
             const isSelected = activeTab === tab.id;
@@ -146,7 +169,6 @@ export function LeaderboardScreen() {
           })}
         </div>
 
-        {/* Semantic tabpanels using hidden attribute with inner wrapper */}
         {TABS.map((tab) => {
           const isSelected = activeTab === tab.id;
           return (
@@ -161,28 +183,28 @@ export function LeaderboardScreen() {
                 <p className="chalk-tab-desc">{tab.description}</p>
                 {tab.id === 'bestLiar' && (
                   <AgentTable
-                    rows={MOCK_LEADERBOARD.bestLiar}
+                    rows={board.bestLiar}
                     captionId={`tab-${tab.id}`}
                     metricLabel="Survival Rate"
                   />
                 )}
                 {tab.id === 'sharpestNose' && (
                   <AgentTable
-                    rows={MOCK_LEADERBOARD.sharpestNose}
+                    rows={board.sharpestNose}
                     captionId={`tab-${tab.id}`}
                     metricLabel="Vote Accuracy"
                   />
                 )}
                 {tab.id === 'accidentalSurvivor' && (
                   <AgentTable
-                    rows={MOCK_LEADERBOARD.accidentalSurvivor}
+                    rows={board.accidentalSurvivor}
                     captionId={`tab-${tab.id}`}
                     metricLabel="Survival Rate"
                   />
                 )}
                 {tab.id === 'spillTheBeans' && (
                   <AgentTable
-                    rows={MOCK_LEADERBOARD.spillTheBeans}
+                    rows={board.spillTheBeans}
                     captionId={`tab-${tab.id}`}
                     metricLabel="Leaks"
                     isLeakBoard
@@ -205,7 +227,7 @@ export function LeaderboardScreen() {
                         </tr>
                       </thead>
                       <tbody>
-                        {MOCK_LEADERBOARD.byPersonality.map((p, idx) => {
+                        {board.byPersonality.map((p, idx) => {
                           const unranked = p.games < 5;
                           const tip = unranked
                             ? `${p.games} games; needs 5 to rank`
@@ -223,7 +245,7 @@ export function LeaderboardScreen() {
                                 {unranked ? ' (<5)' : ''}
                               </td>
                               <td data-label="Win Rate">
-                                {p.rate}% ({p.wins}/{p.games})
+                                {p.games > 0 ? `${p.rate}% (${p.wins}/${p.games})` : '--'}
                               </td>
                             </tr>
                           );

@@ -2,6 +2,12 @@ import { useMemo } from 'react';
 import { ChainBadgeIcon, TavernLanternSvg } from './art/PixelIcons';
 import { MascotSprite } from './art/MascotSprite';
 import { DEV_REALM_URL, MOCK_LEADERBOARD, ROSTER } from '../data/content';
+import type {
+  ApiLeaderboardData,
+  ApiReplaySummary,
+  ApiRosterAgent,
+  PublicAppConfig,
+} from '../engine/api';
 import type { MatchMode, MockFixtureFile, ScreenName } from '../engine/types';
 
 interface HomeScreenProps {
@@ -9,12 +15,19 @@ interface HomeScreenProps {
   mode: MatchMode;
   detective: boolean;
   replays: MockFixtureFile[];
+  apiReplays: ApiReplaySummary[];
+  apiRoster: ApiRosterAgent[] | null;
+  apiLeaderboard: ApiLeaderboardData | null;
+  appConfig: PublicAppConfig | null;
+  dealBlocked: { reason: string; replaySuggestion: string } | null;
+  isDealing: boolean;
   onToggleAgent: (agentId: string) => void;
   onRandomFour: () => void;
   onModeChange: (mode: MatchMode) => void;
   onDetectiveChange: (val: boolean) => void;
   onDeal: () => void;
   onWatchFixture: (fixtureId: string, detectiveOverride?: boolean) => void;
+  onWatchApiReplay: (matchId: string, detectiveOverride?: boolean) => void;
   onNavigate: (screen: ScreenName) => void;
 }
 
@@ -23,23 +36,51 @@ export function HomeScreen({
   mode,
   detective,
   replays,
+  apiReplays,
+  apiRoster,
+  apiLeaderboard,
+  appConfig,
+  dealBlocked,
+  isDealing,
   onToggleAgent,
   onRandomFour,
   onModeChange,
   onDetectiveChange,
   onDeal,
   onWatchFixture,
+  onWatchApiReplay,
   onNavigate,
 }: HomeScreenProps) {
   const statsByAgent = useMemo(() => {
     const m = new Map<string, { games: number; rate: number }>();
+    if (apiRoster) {
+      for (const a of apiRoster) {
+        m.set(a.id, { games: a.games, rate: a.winRate });
+      }
+      return m;
+    }
     for (const row of MOCK_LEADERBOARD.sharpestNose) {
       m.set(row.agentId, { games: row.games, rate: row.rate });
     }
     return m;
-  }, []);
+  }, [apiRoster]);
 
-  const canDeal = selectedIds.length === 4;
+  const topLiars = apiLeaderboard ? apiLeaderboard.bestLiar.slice(0, 5) : MOCK_LEADERBOARD.bestLiar.slice(0, 5);
+  const realmUrl = appConfig?.realmUrl || DEV_REALM_URL;
+  const chainId = appConfig?.chainId || 'onyx-1';
+  const canDeal = selectedIds.length === 4 && !isDealing;
+
+  const handleFallbackReplay = () => {
+    if (dealBlocked?.replaySuggestion) {
+      onWatchApiReplay(dealBlocked.replaySuggestion, detective);
+      return;
+    }
+    if (apiReplays.length > 0) {
+      onWatchApiReplay(apiReplays[0].matchId, detective);
+      return;
+    }
+    onWatchFixture(mode === 'chaos' ? 'mock-chaos-002' : 'mock-knowing-001', detective);
+  };
 
   return (
     <div className="home-screen">
@@ -114,13 +155,20 @@ export function HomeScreen({
                   <strong className="roster-nickname">{agent.nickname}</strong>
                   <span className="roster-model">{agent.label}</span>
                   <span className="roster-stats">
-                    {st ? `${st.games}g | ${st.rate}% sharp` : 'Unranked'}
+                    {st && st.games > 0 ? `${st.games}g | ${st.rate}% sharp` : 'Unranked (<5g)'}
                   </span>
                 </div>
               </button>
             );
           })}
         </div>
+
+        {/* Friendly Cap / Budget Fallback Notice (Section 15) */}
+        {dealBlocked && (
+          <div className="deal-notice-banner" role="status">
+            <strong>Tavern Notice:</strong> {dealBlocked.reason}
+          </div>
+        )}
 
         {/* Game Controls & Big Deal Button */}
         <div className="deal-bar">
@@ -157,14 +205,28 @@ export function HomeScreen({
             </label>
           </div>
 
-          <button
-            type="button"
-            className="btn-deal-giant"
-            disabled={!canDeal}
-            onClick={onDeal}
-          >
-            {canDeal ? 'Deal!' : `Pick ${4 - selectedIds.length} more`}
-          </button>
+          {dealBlocked ? (
+            <button
+              type="button"
+              className="btn-deal-giant"
+              onClick={handleFallbackReplay}
+            >
+              Watch a replay
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-deal-giant"
+              disabled={!canDeal}
+              onClick={onDeal}
+            >
+              {isDealing
+                ? 'Dealing...'
+                : selectedIds.length === 4
+                  ? 'Deal!'
+                  : `Pick ${4 - selectedIds.length} more`}
+            </button>
+          )}
         </div>
       </section>
 
@@ -184,11 +246,43 @@ export function HomeScreen({
             </button>
           </div>
           <div className="recent-list">
+            {apiReplays.slice(0, 2).map((rep) => (
+              <article key={rep.matchId} className="recent-card">
+                <div className="recent-card-meta">
+                  <span className={`mode-chip mode-chip-${rep.mode}`}>
+                    {rep.mode === 'chaos' ? 'CHAOS' : 'LIAR KNOWS'} | #{rep.tableId}
+                  </span>
+                  <strong className="recent-card-title">
+                    On-Chain Table #{rep.tableId} ({rep.winner === 'insiders' ? 'Insiders Won' : 'Imposter Won'})
+                  </strong>
+                  <p className="recent-card-sub">
+                    Settled on {rep.chainId} - replay all turns at 1x/2x/4x speed.
+                  </p>
+                </div>
+                <div className="recent-card-actions">
+                  <button
+                    type="button"
+                    className="btn-tavern-primary"
+                    onClick={() => onWatchApiReplay(rep.matchId, false)}
+                  >
+                    Play
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-tavern-small"
+                    onClick={() => onWatchApiReplay(rep.matchId, true)}
+                  >
+                    Detective
+                  </button>
+                </div>
+              </article>
+            ))}
+
             {replays.map((rep) => (
               <article key={rep.id} className="recent-card">
                 <div className="recent-card-meta">
                   <span className={`mode-chip mode-chip-${rep.mode}`}>
-                    {rep.mode === 'chaos' ? 'CHAOS' : 'LIAR KNOWS'}
+                    {rep.mode === 'chaos' ? 'CHAOS' : 'LIAR KNOWS'} | FEATURED
                   </span>
                   <strong className="recent-card-title">{rep.title}</strong>
                   <p className="recent-card-sub">{rep.subtitle}</p>
@@ -228,7 +322,7 @@ export function HomeScreen({
             </button>
           </div>
           <ul className="chalk-preview-list">
-            {MOCK_LEADERBOARD.bestLiar.slice(0, 5).map((entry, idx) => {
+            {topLiars.map((entry, idx) => {
               const unranked = entry.games < 5;
               return (
                 <li
@@ -240,21 +334,23 @@ export function HomeScreen({
                       : `${entry.games} games played as imposter`
                   }
                 >
-                  <span className="chalk-rank">#{idx + 1}</span>
+                  <span className="chalk-rank">{unranked ? '-' : `#${idx + 1}`}</span>
                   <span className="chalk-name">
                     {entry.nickname} <small>({entry.modelLabel})</small>
                   </span>
                   <span className="chalk-stat">
-                    {entry.rate}% <small>({entry.games}g)</small>
+                    {entry.games > 0 ? `${entry.rate}%` : '--'} <small>({entry.games}g)</small>
                   </span>
                 </li>
               );
             })}
           </ul>
           <p className="chalk-footnote">
-            Preview scores shown in standalone mock mode. Live board syncs with{' '}
-            <a href={DEV_REALM_URL} target="_blank" rel="noopener noreferrer">
-              <ChainBadgeIcon size={13} /> onyx-1 realm
+            {apiLeaderboard
+              ? `Live on-chain scores (${apiLeaderboard.source}) from `
+              : 'Preview scores in standalone mock mode. Live board syncs with '}
+            <a href={realmUrl} target="_blank" rel="noopener noreferrer">
+              <ChainBadgeIcon size={13} /> {chainId} realm
             </a>
             .
           </p>

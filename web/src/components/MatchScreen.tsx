@@ -3,17 +3,22 @@ import { ChainBadgeIcon, SoundToggleIcon } from './art/PixelIcons';
 import { TavernScene } from './TavernScene';
 import { RevealOverlay } from './RevealOverlay';
 import { reduceMatchEvents } from '../engine/matchReducer';
+import { abortLiveMatch, subscribeMatchSSE } from '../engine/api';
 import { tavernAudio } from '../engine/sound';
-import { DEV_REALM_URL, EXPLORER_BASE_URL, ONYX_CHAIN_ID } from '../data/content';
 import type { MatchEvent } from '../engine/types';
 
 interface MatchScreenProps {
   title: string;
   allEvents: MatchEvent[];
+  liveMatchId?: string;
+  realmUrl: string;
+  explorerBaseUrl: string;
+  chainId: string;
   detectiveInitial: boolean;
   isMock: boolean;
   onBackHome: () => void;
   onRematch: () => void;
+  onMatchSettled?: () => void;
 }
 
 type TranscriptFilter = 'all' | 'question' | 'discussion' | 'thought' | 'poll_chain';
@@ -21,11 +26,21 @@ type TranscriptFilter = 'all' | 'question' | 'discussion' | 'thought' | 'poll_ch
 export function MatchScreen({
   title,
   allEvents,
+  liveMatchId,
+  realmUrl,
+  explorerBaseUrl,
+  chainId,
   detectiveInitial,
   isMock,
   onBackHome,
   onRematch,
+  onMatchSettled,
 }: MatchScreenProps) {
+  const [liveEvents, setLiveEvents] = useState<MatchEvent[]>([]);
+  const [liveEnded, setLiveEnded] = useState(false);
+  const [replayingLive, setReplayingLive] = useState(false);
+  const [aborting, setAborting] = useState(false);
+
   const [visibleCount, setVisibleCount] = useState(1);
   const [speed, setSpeed] = useState<1 | 2 | 4>(1);
   const [paused, setPaused] = useState(false);
@@ -35,33 +50,71 @@ export function MatchScreen({
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [bannerFlashKey, setBannerFlashKey] = useState(0);
   const prevPhaseRef = useRef('');
+  const settledNotifiedRef = useRef(false);
+  const onSettledRef = useRef(onMatchSettled);
+  onSettledRef.current = onMatchSettled;
 
-  // Reset playback cleanly when a new fixture or match loads
+  const isLiveStream = Boolean(liveMatchId) && !replayingLive;
+  const sourceEvents = liveMatchId ? liveEvents : allEvents;
+
+  // Live SSE subscription when liveMatchId is provided (depends ONLY on liveMatchId to prevent reconnect resets)
   useEffect(() => {
-    setVisibleCount(Math.min(allEvents.length, 3));
+    if (!liveMatchId) return;
+    setLiveEvents([]);
+    setLiveEnded(false);
+    setReplayingLive(false);
+    setAborting(false);
+    settledNotifiedRef.current = false;
+    prevPhaseRef.current = '';
+
+    const unsubscribe = subscribeMatchSSE(liveMatchId, {
+      onEvent: (ev) => {
+        setLiveEvents((prev) => {
+          if (prev.some((p) => p.seq === ev.seq)) return prev;
+          return [...prev, ev];
+        });
+        if (ev.type === 'settled' && !settledNotifiedRef.current) {
+          settledNotifiedRef.current = true;
+          onSettledRef.current?.();
+        }
+      },
+      onComplete: () => {
+        setLiveEnded(true);
+      },
+      onError: () => {
+        setLiveEnded(true);
+      },
+    });
+    return unsubscribe;
+  }, [liveMatchId]);
+
+  // Reset replay cursor cleanly when loading a fixture/replay
+  useEffect(() => {
+    if (isLiveStream) return;
+    setVisibleCount(Math.min(sourceEvents.length, 3));
     setPaused(false);
     setDetective(detectiveInitial);
     prevPhaseRef.current = '';
-  }, [allEvents, detectiveInitial]);
+  }, [allEvents, detectiveInitial, isLiveStream, replayingLive]);
 
-  // Realistic playback timer through the real event stream (same path for mock & replay!)
+  // Timed event playback for mock & saved replays (identical reducer path!)
   useEffect(() => {
-    if (paused || visibleCount >= allEvents.length) return;
-    const prev = allEvents[visibleCount - 1];
-    const next = allEvents[visibleCount];
+    if (isLiveStream || paused || visibleCount >= sourceEvents.length) return;
+    const prev = sourceEvents[visibleCount - 1];
+    const next = sourceEvents[visibleCount];
     const rawDelay = prev && next ? Math.max(220, next.t - prev.t) : 800;
     const clampedDelay = Math.min(2400, rawDelay);
     const delayMs = Math.max(90, Math.round(clampedDelay / speed));
 
     const id = window.setTimeout(() => {
-      setVisibleCount((c) => Math.min(allEvents.length, c + 1));
+      setVisibleCount((c) => Math.min(sourceEvents.length, c + 1));
     }, delayMs);
     return () => window.clearTimeout(id);
-  }, [visibleCount, allEvents, speed, paused]);
+  }, [isLiveStream, visibleCount, sourceEvents, speed, paused]);
 
   const visibleEvents = useMemo(
-    () => allEvents.slice(0, visibleCount),
-    [allEvents, visibleCount],
+    () => (isLiveStream ? liveEvents : sourceEvents.slice(0, visibleCount)),
+    [isLiveStream, liveEvents, sourceEvents, visibleCount],
   );
 
   const view = useMemo(
@@ -96,11 +149,11 @@ export function MatchScreen({
   const tableUrl = view.settled?.tableUrl
     ? view.settled.tableUrl
     : view.tableId
-      ? `${DEV_REALM_URL}:table/${view.tableId}`
-      : DEV_REALM_URL;
+      ? `${realmUrl}:table/${view.tableId}`
+      : realmUrl;
 
   const explorerUrl =
-    view.settled?.explorerUrl ?? `${EXPLORER_BASE_URL}/?chainId=${ONYX_CHAIN_ID}`;
+    view.settled?.explorerUrl ?? `${explorerBaseUrl}/?chainId=${encodeURIComponent(chainId)}`;
 
   const handleToggleMute = () => {
     const next = tavernAudio.toggleMute();
@@ -109,17 +162,28 @@ export function MatchScreen({
 
   const handleSkipToReveal = () => {
     tavernAudio.unlock();
-    setVisibleCount(allEvents.length);
+    setVisibleCount(sourceEvents.length);
   };
 
   const handleRestartReplay = () => {
     tavernAudio.unlock();
-    setVisibleCount(Math.min(allEvents.length, 3));
+    if (liveMatchId) {
+      setReplayingLive(true);
+    }
+    setVisibleCount(Math.min(sourceEvents.length, 3));
     setPaused(false);
   };
 
+  const handleAbortLive = async () => {
+    if (!liveMatchId || aborting) return;
+    setAborting(true);
+    await abortLiveMatch(liveMatchId);
+  };
+
   const progressPct =
-    allEvents.length > 0 ? Math.round((visibleCount / allEvents.length) * 100) : 0;
+    !isLiveStream && sourceEvents.length > 0
+      ? Math.round((visibleCount / sourceEvents.length) * 100)
+      : 0;
 
   return (
     <div className="match-screen">
@@ -132,57 +196,81 @@ export function MatchScreen({
           <div className="match-title-group">
             <h1 className="match-heading">{title}</h1>
             <span className="match-submeta">
-              {isMock ? 'MOCK REPLAY' : 'LIVE ON-CHAIN'} | {view.phaseBanner} | {progressPct}%
+              {isLiveStream ? (
+                <>
+                  LIVE ON-CHAIN | {view.phaseBanner} | {view.chainTxs.length} txs
+                </>
+              ) : (
+                <>
+                  {isMock ? 'MOCK REPLAY' : 'ON-CHAIN REPLAY'} | {view.phaseBanner} | {progressPct}%
+                </>
+              )}
             </span>
           </div>
         </div>
 
         <div className="topbar-controls">
-          {/* Speed selector */}
-          <div className="speed-group" role="group" aria-label="Playback speed">
-            {([1, 2, 4] as const).map((s) => (
+          {!isLiveStream && (
+            <>
+              <div className="speed-group" role="group" aria-label="Playback speed">
+                {([1, 2, 4] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className={`btn-speed ${speed === s ? 'btn-speed-active' : ''}`}
+                    onClick={() => setSpeed(s)}
+                  >
+                    {s}x
+                  </button>
+                ))}
+              </div>
+
               <button
-                key={s}
                 type="button"
-                className={`btn-speed ${speed === s ? 'btn-speed-active' : ''}`}
-                onClick={() => setSpeed(s)}
+                className="btn-tavern-small"
+                onClick={() => setPaused((p) => !p)}
               >
-                {s}x
+                {paused ? 'Play' : 'Pause'}
               </button>
-            ))}
-          </div>
 
-          {/* Pause / Play control (explicit label without aria-pressed conflict) */}
-          <button
-            type="button"
-            className="btn-tavern-small"
-            onClick={() => setPaused((p) => !p)}
-          >
-            {paused ? 'Play' : 'Pause'}
-          </button>
+              {visibleCount < sourceEvents.length && (
+                <button
+                  type="button"
+                  className="btn-tavern-small btn-jump-reveal"
+                  onClick={handleSkipToReveal}
+                >
+                  Jump to Reveal
+                </button>
+              )}
+            </>
+          )}
 
-          {/* Skip directly to Vote Reveal for fast judging */}
-          {visibleCount < allEvents.length && (
+          {isLiveStream && !liveEnded && (
             <button
               type="button"
               className="btn-tavern-small btn-jump-reveal"
-              onClick={handleSkipToReveal}
+              disabled={aborting}
+              onClick={handleAbortLive}
             >
-              Jump to Reveal
+              {aborting ? 'Ending...' : 'End Match'}
             </button>
           )}
 
-          {/* Detective Spoiler Toggle */}
+          {/* Detective Spoiler Toggle (read-only indicator during live detective stream) */}
           <button
             type="button"
             className={`btn-tavern-small ${detective ? 'btn-detective-on' : ''}`}
+            disabled={isLiveStream && detectiveInitial && !view.reveal}
             onClick={() => setDetective((d) => !d)}
-            title="Hide imposter mark and thoughts until reveal"
+            title={
+              isLiveStream && detectiveInitial && !view.reveal
+                ? 'Server is withholding spoilers until reveal in Detective mode'
+                : 'Hide imposter mark and thoughts until reveal'
+            }
           >
             {detective ? 'Detective: ON' : 'Spectator View'}
           </button>
 
-          {/* Sound Mute Toggle */}
           <button
             type="button"
             className="btn-tavern-icon"
@@ -193,16 +281,15 @@ export function MatchScreen({
             <SoundToggleIcon muted={muted} size={16} />
           </button>
 
-          {/* On-Chain Badge linking to gnoweb & explorer */}
           <a
             href={tableUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="onchain-badge"
-            title={`Inspect on ${view.chainId} gnoweb`}
+            title={`Inspect on ${view.chainId || chainId} gnoweb`}
           >
             <ChainBadgeIcon size={15} />
-            <span>{view.chainId}</span>
+            <span>{view.chainId || chainId}</span>
             {view.tableId ? <span>#{view.tableId}</span> : null}
           </a>
         </div>
@@ -213,31 +300,49 @@ export function MatchScreen({
         <section className="match-stage-col" aria-label="Tavern Table Scene">
           <TavernScene
             view={view}
-            speed={speed}
-            paused={paused}
+            speed={isLiveStream ? 1 : speed}
+            paused={isLiveStream ? false : paused}
             detectiveMode={detective}
             bannerFlashKey={bannerFlashKey}
           />
+
+          {/* Waiting overlay while initial CreateTable confirms on chain */}
+          {isLiveStream && view.seats.length === 0 && !view.abortedReason && (
+            <div className="live-connecting-banner" role="status">
+              <strong>Dealing on {chainId}...</strong>
+              <span>Locking SHA-256 commitment and opening table on Gno.land.</span>
+            </div>
+          )}
+
+          {/* Aborted notice */}
+          {view.abortedReason && (
+            <div className="live-aborted-banner" role="alert">
+              <strong>Table closed early:</strong> {view.abortedReason}
+              <div className="aborted-actions">
+                <button type="button" className="btn-tavern-primary" onClick={onBackHome}>
+                  Back to Tavern
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Dramatic 8-12s Reveal Overlay once reveal + settled arrive */}
           {view.reveal && view.settled && (
             <RevealOverlay
               view={view}
-              speed={speed}
-              paused={paused}
+              speed={isLiveStream ? 1 : speed}
+              paused={isLiveStream ? false : paused}
               onRematch={onRematch}
               onReplay={handleRestartReplay}
             />
           )}
 
-          {/* Bottom Narrator Ticker */}
           <footer className="narrator-ticker" aria-live="polite">
             <span className="narrator-badge">TAVERN NARRATOR</span>
             <span className="narrator-line">{view.narratorText}</span>
           </footer>
         </section>
 
-        {/* Mobile Bottom Sheet Trigger */}
         <div className="mobile-sheet-bar">
           <button
             type="button"
@@ -250,7 +355,6 @@ export function MatchScreen({
           </button>
         </div>
 
-        {/* Transcript Side Drawer (Desktop) / Bottom Sheet (Mobile Portrait) */}
         <aside
           className={`transcript-drawer ${mobileSheetOpen ? 'drawer-open' : ''}`}
           aria-label="Match Transcript"
@@ -267,7 +371,6 @@ export function MatchScreen({
             </a>
           </div>
 
-          {/* Semantic horizontal filter tabs */}
           <div className="filter-tablist" role="tablist" aria-label="Transcript filters">
             {(
               [

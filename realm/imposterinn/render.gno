@@ -273,12 +273,12 @@ func renderTable(res *mux.ResponseWriter, req *mux.Request) {
 		b.WriteString("- **Winner**: " + winnerStr + "\n")
 		b.WriteString("- **Imposter Seat**: Seat " + strconv.Itoa(rev.ImposterSeat) + "\n")
 		b.WriteString("- **Accused**: " + accusedStr + "\n")
-		b.WriteString("- **Secret**: `" + safeInline(rev.Secret) + "`\n")
-		b.WriteString("- **Hint / Chaos Alt**: `" + safeInline(rev.HintOrAlt) + "`\n")
-		b.WriteString("- **Forbidden Words**: `" + safeInline(strings.Join(rev.Forbidden, ",")) + "`\n")
-		b.WriteString("- **Personalities**: `" + safeInline(strings.Join(rev.Personalities[:], ",")) + "`\n")
+		b.WriteString("- **Secret**: " + safeInline(rev.Secret) + "\n")
+		b.WriteString("- **Hint / Chaos Alt**: " + safeInline(rev.HintOrAlt) + "\n")
+		b.WriteString("- **Forbidden Words**: " + safeInline(strings.Join(rev.Forbidden, ", ")) + "\n")
+		b.WriteString("- **Personalities**: " + safeInline(strings.Join(rev.Personalities[:], ", ")) + "\n")
 		b.WriteString("- **Leakers (Spilled the beans)**: " + leakerStr + "\n")
-		b.WriteString("- **Salt**: `" + safeInline(rev.Salt) + "`\n")
+		b.WriteString("- **Salt**: `" + rev.Salt + "`\n")
 		b.WriteString("- **Verified Commit (SHA-256)**: `" + t.Commit + "`\n")
 	}
 
@@ -371,7 +371,7 @@ func collectBestLiarRows() []rankedRow {
 			label:      st.Label,
 			source:     st.Source,
 			games:      st.Knowing.ImposterGames,
-			ranked:     st.Knowing.Games >= MinGamesToRank,
+			ranked:     st.Knowing.ImposterGames >= MinGamesToRank,
 			primaryNum: st.Knowing.ImposterSurvived,
 			primaryDen: st.Knowing.ImposterGames,
 			secondary:  formatAvg(st.Knowing.SuspicionReceivedSum, st.Knowing.SuspicionReceivedCount),
@@ -386,15 +386,15 @@ func collectSharpestNoseRows() []rankedRow {
 	var rows []rankedRow
 	modelStats.Iterate("", "", func(_ string, val any) bool {
 		st := val.(*Stats)
-		if st.Chaos.Games == 0 {
+		if st.Chaos.TotalVotes == 0 {
 			return false
 		}
 		rows = append(rows, rankedRow{
 			key:        st.Key,
 			label:      st.Label,
 			source:     st.Source,
-			games:      st.Chaos.Games,
-			ranked:     st.Chaos.Games >= MinGamesToRank,
+			games:      st.Chaos.TotalVotes,
+			ranked:     st.Chaos.TotalVotes >= MinGamesToRank,
 			primaryNum: st.Chaos.CorrectVotes,
 			primaryDen: st.Chaos.TotalVotes,
 		})
@@ -416,7 +416,7 @@ func collectAccidentalSurvivorRows() []rankedRow {
 			label:      st.Label,
 			source:     st.Source,
 			games:      st.Chaos.ImposterGames,
-			ranked:     st.Chaos.Games >= MinGamesToRank,
+			ranked:     st.Chaos.ImposterGames >= MinGamesToRank,
 			primaryNum: st.Chaos.ImposterSurvived,
 			primaryDen: st.Chaos.ImposterGames,
 		})

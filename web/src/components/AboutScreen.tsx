@@ -1,6 +1,16 @@
 import { DEV_REALM_PATH, DEV_REALM_URL, EXPLORER_BASE_URL, ONYX_CHAIN_ID } from '../data/content';
+import type { PublicAppConfig } from '../engine/api';
 
-export function AboutScreen() {
+interface AboutScreenProps {
+  appConfig: PublicAppConfig | null;
+}
+
+export function AboutScreen({ appConfig }: AboutScreenProps) {
+  const realmPath = appConfig?.realmPath || DEV_REALM_PATH;
+  const realmUrl = appConfig?.realmUrl || DEV_REALM_URL;
+  const chainId = appConfig?.chainId || ONYX_CHAIN_ID;
+  const explorerUrl = appConfig?.explorerUrl || EXPLORER_BASE_URL;
+
   return (
     <section className="about-page" aria-labelledby="about-heading">
       <div className="wood-panel about-card">
@@ -71,15 +81,15 @@ export function AboutScreen() {
 
         <div className="about-links-bar">
           <a
-            href={DEV_REALM_URL}
+            href={realmUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="btn-tavern-primary"
           >
-            Inspect On-Chain Realm ({ONYX_CHAIN_ID})
+            Inspect On-Chain Realm ({chainId})
           </a>
           <a
-            href={`${EXPLORER_BASE_URL}/?chainId=${ONYX_CHAIN_ID}`}
+            href={`${explorerUrl}/?chainId=${encodeURIComponent(chainId)}`}
             target="_blank"
             rel="noopener noreferrer"
             className="btn-tavern-secondary"
@@ -88,7 +98,7 @@ export function AboutScreen() {
           </a>
         </div>
         <p className="about-realm-path">
-          Dev Realm Path: <code>{DEV_REALM_PATH}</code>
+          Realm Path: <code>{realmPath}</code>
         </p>
       </div>
     </section>

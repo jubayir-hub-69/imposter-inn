@@ -32,6 +32,11 @@ export function RevealOverlay({
 
   const reveal = view.reveal;
   const settled = view.settled;
+  const safeLeakers = reveal?.leakers ?? [];
+  const voterTargets: number[] =
+    view.votes.length === 4
+      ? [0, 1, 2, 3].map((s) => view.votes.find((v) => v.seat === s)?.suspect ?? -1)
+      : settled?.votes ?? [];
 
   useEffect(() => {
     if (!reveal || !settled) return;
@@ -69,7 +74,7 @@ export function RevealOverlay({
     } else if (stage === 3) {
       timers.push(
         window.setTimeout(() => {
-          if (reveal.leakers.length > 0) {
+          if (safeLeakers.length > 0) {
             tavernAudio.playBeanSpill();
           } else {
             tavernAudio.playBell();
@@ -101,8 +106,8 @@ export function RevealOverlay({
 
   // Running tallies as votes land one by one
   const runningTallies = [0, 0, 0, 0];
-  for (let i = 0; i < Math.min(landedVotes, settled.votes.length); i++) {
-    const target = settled.votes[i];
+  for (let i = 0; i < Math.min(landedVotes, voterTargets.length); i++) {
+    const target = voterTargets[i];
     if (target >= 0 && target < 4) {
       runningTallies[target] += 1;
     }
@@ -200,7 +205,7 @@ export function RevealOverlay({
                 )}
 
                 {/* Leaker bean splash */}
-                {stage >= 4 && reveal.leakers.includes(idx) && (
+                {stage >= 4 && safeLeakers.includes(idx) && (
                   <div className="reveal-bean-splash" role="status">
                     <BeanIcon size={16} />
                     <span>Spilled the beans!</span>
@@ -214,7 +219,7 @@ export function RevealOverlay({
         {/* Vote log strip as each vote thuds in */}
         {stage >= 1 && stage < 4 && (
           <div className="reveal-vote-feed">
-            {settled.votes.slice(0, landedVotes).map((targetIdx, voterIdx) => (
+            {voterTargets.slice(0, landedVotes).map((targetIdx, voterIdx) => (
               <span key={voterIdx} className="vote-feed-chip">
                 {view.seats[voterIdx]?.info.nickname} -&gt; {view.seats[targetIdx]?.info.nickname}
               </span>

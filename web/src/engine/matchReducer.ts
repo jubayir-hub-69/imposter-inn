@@ -402,12 +402,13 @@ export function reduceMatchEvents(
         }
         const imp = state.seats[ev.payload.imposterSeat];
         if (imp) imp.isImposter = true;
-        for (const leakerIdx of ev.payload.leakers) {
+        const leakers = Array.isArray(ev.payload.leakers) ? ev.payload.leakers : [];
+        for (const leakerIdx of leakers) {
           if (state.seats[leakerIdx]) {
             state.seats[leakerIdx].leaked = true;
           }
         }
-        if (ev.payload.leakers.length > 0) {
+        if (leakers.length > 0) {
           state.narratorText = pickNarrator('leak', ev.seq);
         }
         state.transcript.push({
