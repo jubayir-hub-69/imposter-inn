@@ -10,8 +10,8 @@
 # Local research notes (working reference only)
 .research/
 
-# Data and SQLite databases
-data/
+# Data and SQLite databases (root /data/ only so web/src/data/ is tracked!)
+/data/
 *.sqlite
 *.sqlite3
 *.sqlite-shm
