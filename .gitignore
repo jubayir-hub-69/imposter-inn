@@ -1,0 +1,42 @@
+# Secrets and local env
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*mnemonic*
+.gno-keys/
+
+# Local research notes (working reference only)
+.research/
+
+# Data and SQLite databases
+data/
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.db
+
+# Go build artifacts
+bin/
+*.exe
+*.out
+coverage.txt
+
+# Gno local caches and throwaway spike artifacts
+.gnohome/
+realm/.gno-deps/
+
+# Web / Node
+web/node_modules/
+web/dist/
+web/.vite/
+npm-debug.log*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
