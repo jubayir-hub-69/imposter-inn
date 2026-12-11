@@ -153,6 +153,61 @@ func computeCommitment(tableID, mode, imposterSeat int, secret, hintOrAlt, forbi
 	return hex.EncodeToString(sum[:])
 }
 
+func toLowerASCII(s string) string {
+	b := []byte(s)
+	changed := false
+	for i := 0; i < len(b); i++ {
+		if b[i] >= 'A' && b[i] <= 'Z' {
+			b[i] += 'a' - 'A'
+			changed = true
+		}
+	}
+	if !changed {
+		return s
+	}
+	return string(b)
+}
+
+// containsFoldASCII performs zero-allocation case-insensitive substring matching for ASCII letters
+// (exact byte match for non-ASCII UTF-8 bytes), drastically cutting GnoVM CPUCycles compared to
+// calling unicode-table strings.ToLower on every message.
+func containsFoldASCII(haystack, needleLower string) bool {
+	nLen := len(needleLower)
+	hLen := len(haystack)
+	if nLen == 0 {
+		return true
+	}
+	if nLen > hLen {
+		return false
+	}
+	first := needleLower[0]
+	limit := hLen - nLen
+	for i := 0; i <= limit; i++ {
+		c := haystack[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		match := true
+		for j := 1; j < nLen; j++ {
+			hc := haystack[i+j]
+			if hc >= 'A' && hc <= 'Z' {
+				hc += 'a' - 'A'
+			}
+			if hc != needleLower[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
 // checkLeaks checks all posted messages for case-insensitive substring matches against
 // secret and every word in forbidden.
 // Rule:
@@ -163,12 +218,12 @@ func computeCommitment(tableID, mode, imposterSeat int, secret, hintOrAlt, forbi
 //     where the imposter may guess/bluff, nor in chaos mode, where the odd agent holds alt).
 func checkLeaks(msgs []Msg, imposterSeat int, secret string, forbidden []string) ([]int, bool) {
 	terms := make([]string, 0, 1+len(forbidden))
-	secretLower := strings.ToLower(strings.TrimSpace(secret))
+	secretLower := toLowerASCII(strings.TrimSpace(secret))
 	if secretLower != "" {
 		terms = append(terms, secretLower)
 	}
 	for _, w := range forbidden {
-		wl := strings.ToLower(strings.TrimSpace(w))
+		wl := toLowerASCII(strings.TrimSpace(w))
 		if wl != "" {
 			terms = append(terms, wl)
 		}
@@ -178,9 +233,8 @@ func checkLeaks(msgs []Msg, imposterSeat int, secret string, forbidden []string)
 	imposterSpokeSecret := false
 
 	for _, m := range msgs {
-		textLower := strings.ToLower(m.Text)
 		if m.From == imposterSeat {
-			if secretLower != "" && strings.Contains(textLower, secretLower) {
+			if !imposterSpokeSecret && secretLower != "" && containsFoldASCII(m.Text, secretLower) {
 				imposterSpokeSecret = true
 			}
 			continue
@@ -189,7 +243,7 @@ func checkLeaks(msgs []Msg, imposterSeat int, secret string, forbidden []string)
 			continue
 		}
 		for _, term := range terms {
-			if strings.Contains(textLower, term) {
+			if containsFoldASCII(m.Text, term) {
 				leaked[m.From] = true
 				break
 			}

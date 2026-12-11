@@ -103,3 +103,23 @@ Based directly on the Day-1 Spike measurements:
    - The orchestrator acquires the dealer signer queue lock, reads `NextTableID()`, computes `commit`, calls `CreateTable`, and waits for confirmation before releasing the lock for the next `CreateTable`, guaranteeing zero ID race conditions.
 6. **OpenRouter roster**:
    - 8 verified live models (5 `strong`, 3 `contrast`) validated by `scripts/pick_roster.sh` on 2026-12-11, all supporting JSON output and priced well under `$0.50/M` input and `$1.00/M` output (average ~$0.06/M input, ~$0.16/M output). Reasoning will be explicitly disabled/minimized in API requests.
+
+---
+
+## Decision 6: Phase 2 Live Full-Match Measurements & Gas Optimization on `onyx-1` (2026-12-11)
+
+Deployed Track A dev realm to `gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn/v0` (`addpkg` tx `uhmBKTTNl8KY9VZZPuYvpwL0bpHc5r3/4+Cgo1fccDA=`, Height `1775905`, `103,466,019` gas used, GPAS `inert -> live` in `41.1s`) and executed Track B's Go orchestrator (`cmd/server --fake-match`) end-to-end on live `onyx-1`.
+
+### Live Findings
+1. **Per-step gas scaling**:
+   - `CreateTable` used `13,377,304` gas (raised default gas wanted to `22,000,000`).
+   - Early Q&A messages used `7.75M` -> `8.01M` gas on `DepthSet` as `Table.Msgs` grew. Raised `Ask`/`Answer`/`Say` default to `25,000,000` gas (`0.025 GNOT`) and `SubmitPoll`/`CastVote` to `18,000,000` gas (`0.018 GNOT`), plus automatic 1x out-of-gas sequence-resync retry in `internal/chain/client.go`.
+2. **`Reveal` CPUCycles & optimization**:
+   - On `imposterinn/v0`, `Reveal` over 52 messages with `strings.ToLower` + 16 initial AVL node inserts used `141,924,944` gas (`0.142 GNOT`) on `onyx-1` (block `MaxGas = 3,000,000,000`).
+   - Optimized `checkLeaks` in `realm/imposterinn/helpers.gno` using zero-allocation `containsFoldASCII` (removing per-message Unicode `strings.ToLower` table lookups in GnoVM); local `gno test` verified full-match gas dropped sharply (`39M` total for `Test02_HappyPathChaosMode`). The final clean Phase 3 realm deployment (`gno.land/r/<dealer>/imposterinn`) will ship with this optimization.
+3. **End-to-end live settlement latency (Table #3 on `imposterinn/v0`)**:
+   - **Settled Table URL**: `https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn/v0:table/3` (HTTP 200 verified)
+   - **Reveal Tx Explorer**: `https://gnoscan.io/transactions/details?txhash=uI9FNSeZr8P6k4qqRJSkfLGog8K2IIGCf6JWYfb2hrE%3D&chainId=onyx-1` (Height `1776296`)
+   - **Total wall-clock duration for all 70 signed txs (5 distinct keys)**: **`3m 26.3s`** (`206.3s`), comfortably under the Section 8.2 6-minute ceiling. Therefore all moves remain genuinely signed by each seat's own Gno key — the dealer-on-behalf fallback is NOT needed.
+   - **On-chain verification confirmed**: `Imposter Seat = 2`, `Accused Seat = 2`, `Insiders Win = true`, `Leakers = [1]` ("Spilled the beans"), SHA-256 commit `a3e6ca8c75acd9af4dcef2d0dca821add241dc22ec80eefb8b72b61a8c3f3b3a` verified on chain.
+
