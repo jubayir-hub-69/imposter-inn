@@ -1,8 +1,14 @@
 import type {
+  BYOKProviderId,
+  BYOKProviderMeta,
+  HouseModelOption,
+  HouseProviderId,
   LeaderboardEntry,
   MatchEvent,
   MatchMode,
   PersonalityLeaderboardEntry,
+  PersonalityMeta,
+  SeatSelection,
 } from './types';
 
 export interface PublicAppConfig {
@@ -11,22 +17,16 @@ export interface PublicAppConfig {
   chainId: string;
   gnowebUrl: string;
   explorerUrl: string;
+  houseProvider: HouseProviderId;
+  houseProvidersReady: Record<HouseProviderId, boolean>;
+  canSwitchHouseProvider: boolean;
   llmReady: boolean;
   scriptedMode: boolean;
   killSwitch: boolean;
-}
-
-export interface ApiRosterAgent {
-  id: string;
-  label: string;
-  slug: string;
-  tier: 'strong' | 'contrast';
-  maxTokens: number;
-  mascot: string;
-  nickname: string;
-  games: number;
-  winRate: number;
-  ranked: boolean;
+  csrfToken?: string;
+  personalities?: PersonalityMeta[];
+  byokProviders?: BYOKProviderMeta[];
+  narrator?: Record<string, string[]>;
 }
 
 export interface ApiLeaderboardData {
@@ -65,6 +65,25 @@ export type CreateMatchResult =
   | { ok: false; rateLimited: true; reason: string; replaySuggestion: string }
   | { ok: false; rateLimited: false; error: string };
 
+export interface BYOKTestResult {
+  ok: boolean;
+  provider?: string;
+  modelId?: string;
+  latencyMs?: number;
+  message?: string;
+  error?: string;
+}
+
+export interface HouseProviderSwitchResult {
+  ok: boolean;
+  houseProvider?: HouseProviderId;
+  llmReady?: boolean;
+  houseProvidersReady?: Record<HouseProviderId, boolean>;
+  error?: string;
+}
+
+let cachedCSRFToken = '';
+
 const MATCH_EVENT_TYPES: MatchEvent['type'][] = [
   'match_created',
   'seats_assigned',
@@ -96,13 +115,36 @@ async function getJSON<T>(url: string): Promise<T | null> {
   }
 }
 
-export async function fetchAppConfig(): Promise<PublicAppConfig | null> {
-  return getJSON<PublicAppConfig>('/api/config');
+function postHeaders(extra?: Record<string, string>): Record<string, string> {
+  const h: Record<string, string> = { 'Content-Type': 'application/json', ...extra };
+  if (cachedCSRFToken) {
+    h['X-CSRF-Token'] = cachedCSRFToken;
+  }
+  return h;
 }
 
-export async function fetchApiRoster(): Promise<ApiRosterAgent[] | null> {
-  const data = await getJSON<{ agents: ApiRosterAgent[] }>('/api/roster');
-  return data?.agents ?? null;
+export async function fetchAppConfig(): Promise<PublicAppConfig | null> {
+  const cfg = await getJSON<PublicAppConfig>('/api/config');
+  if (cfg?.csrfToken) {
+    cachedCSRFToken = cfg.csrfToken;
+  }
+  return cfg;
+}
+
+export async function fetchApiRoster(): Promise<{
+  houseProvider: HouseProviderId;
+  models: HouseModelOption[];
+} | null> {
+  const data = await getJSON<{
+    houseProvider?: HouseProviderId;
+    models?: HouseModelOption[];
+    agents?: HouseModelOption[];
+  }>('/api/roster');
+  if (!data) return null;
+  return {
+    houseProvider: data.houseProvider === 'openrouter' ? 'openrouter' : 'groq',
+    models: data.models ?? data.agents ?? [],
+  };
 }
 
 export async function fetchApiLeaderboard(): Promise<ApiLeaderboardData | null> {
@@ -127,19 +169,98 @@ export async function fetchApiReplayDetail(
   );
 }
 
+export async function testBYOKConnection(
+  provider: BYOKProviderId,
+  apiKey: string,
+  modelId: string,
+): Promise<BYOKTestResult> {
+  try {
+    const res = await fetch('/api/byok/test', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: postHeaders(),
+      body: JSON.stringify({ provider, apiKey, modelId }),
+    });
+    const data = (await res.json().catch(() => ({}))) as BYOKTestResult;
+    if (!res.ok && !data.error) {
+      return { ok: false, error: `HTTP ${res.status}` };
+    }
+    return data;
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error testing connection',
+    };
+  }
+}
+
+export async function switchHouseProvider(
+  provider: HouseProviderId,
+  adminToken?: string,
+): Promise<HouseProviderSwitchResult> {
+  try {
+    const extra: Record<string, string> = {};
+    if (adminToken && adminToken.trim()) {
+      extra['X-Admin-Token'] = adminToken.trim();
+    }
+    const res = await fetch('/api/settings/house-provider', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: postHeaders(extra),
+      body: JSON.stringify({ provider }),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: typeof data.error === 'string' ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      houseProvider: data.houseProvider === 'openrouter' ? 'openrouter' : 'groq',
+      llmReady: Boolean(data.llmReady),
+      houseProvidersReady: data.houseProvidersReady as Record<HouseProviderId, boolean> | undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error switching house provider',
+    };
+  }
+}
+
 export async function createLiveMatch(
   mode: MatchMode,
-  seatAgentIds: string[],
+  seats: SeatSelection[],
   detective: boolean,
 ): Promise<CreateMatchResult> {
   try {
+    const payloadSeats = seats.map((s) =>
+      s.source === 'byok'
+        ? {
+            source: 'byok',
+            provider: s.provider,
+            modelId: s.modelId,
+            modelLabel: s.modelLabel,
+            apiKey: s.apiKey,
+            customModel: Boolean(s.customModel),
+          }
+        : {
+            source: 'house',
+            agentId: s.agentId,
+          },
+    );
     const res = await fetch('/api/matches', {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode, seatAgentIds, detective }),
+      headers: postHeaders(),
+      body: JSON.stringify({ mode, seats: payloadSeats, detective }),
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (typeof data.csrfToken === 'string' && data.csrfToken) {
+      cachedCSRFToken = data.csrfToken;
+    }
     if (res.status === 201 && typeof data.matchId === 'string') {
       return { ok: true, matchId: data.matchId };
     }
@@ -174,6 +295,7 @@ export async function abortLiveMatch(matchId: string): Promise<boolean> {
     const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/abort`, {
       method: 'POST',
       credentials: 'same-origin',
+      headers: postHeaders(),
     });
     return res.ok;
   } catch {

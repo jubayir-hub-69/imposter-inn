@@ -54,9 +54,20 @@ base_url = sys.argv[3].rstrip("/")
 count = int(sys.argv[4])
 dry_run = int(sys.argv[5]) == 1
 
-roster = json.loads((root / "internal" / "content" / "roster.json").read_text(encoding="utf-8"))
-agent_ids = [a["id"] for a in roster]
-assert len(agent_ids) == 8, f"Expected 8 agents, got {len(agent_ids)}"
+house_provider = "groq"
+if env_file.exists():
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        s = line.strip()
+        if s.startswith("HOUSE_PROVIDER="):
+            val = s.split("=", 1)[1].strip().strip('"').strip("'").lower()
+            if val in ("groq", "openrouter"):
+                house_provider = val
+            break
+
+providers_doc = json.loads((root / "internal" / "content" / "providers.json").read_text(encoding="utf-8"))
+house_catalog = providers_doc["houseProviders"][house_provider]["models"]
+agent_ids = [a["id"] for a in house_catalog]
+assert len(agent_ids) >= 4, f"Expected at least 4 house models for {house_provider}, got {len(agent_ids)}"
 
 admin_token = ""
 if env_file.exists():
@@ -66,12 +77,13 @@ if env_file.exists():
             admin_token = s.split("=", 1)[1].strip().strip('"').strip("'")
             break
 
-# Build balanced schedule: ~60% knowing, ~40% chaos, rotating all 8 agents evenly
+# Build balanced schedule: ~60% knowing, ~40% chaos, rotating all active house models evenly
 schedule = []
+n_models = len(agent_ids)
 for i in range(count):
     mode = "knowing" if (i % 5) in (0, 1, 2) else "chaos"
-    start = (i * 2) % 8
-    seats = [agent_ids[(start + k) % 8] for k in range(4)]
+    start = (i * 2) % n_models
+    seats = [agent_ids[(start + k) % n_models] for k in range(4)]
     featured = i < 6
     schedule.append((i + 1, mode, seats, featured))
 

@@ -21,17 +21,17 @@ func sampleSeatView(isImp bool, secretOrAlt, hint string) engine.SeatView {
 		MatchID:  "match-test-1",
 		Mode:     engine.ModeKnowing,
 		SeatIdx:  1,
-		SeatName: "Whiskers V4",
+		SeatName: "Noir Detective",
 		Seats: [4]engine.SeatAssignment{
-			{Idx: 0, AgentID: "deepseek-v41-flash", Nickname: "Barnaby Flash", ModelSlug: "deepseek/deepseek-v4.1-flash", MaxTokens: 220},
-			{Idx: 1, AgentID: "deepseek-v4-flash", Nickname: "Whiskers V4", ModelSlug: "deepseek/deepseek-v4-flash", MaxTokens: 220},
-			{Idx: 2, AgentID: "gpt-41-nano", Nickname: "Madame Tokens", ModelSlug: "openai/gpt-4.1-nano", MaxTokens: 220},
-			{Idx: 3, AgentID: "gemini-25-flash-lite", Nickname: "Pip Lantern", ModelSlug: "google/gemini-2.5-flash-lite", MaxTokens: 220},
+			{Idx: 0, AgentID: "or-deepseek-v41-flash", Nickname: "Paranoid Accountant", Source: "house", Provider: "openrouter", ModelSlug: "deepseek/deepseek-v4.1-flash", MaxTokens: 220},
+			{Idx: 1, AgentID: "or-gpt-6-luna", Nickname: "Noir Detective", Source: "house", Provider: "openrouter", ModelSlug: "openai/gpt-6-luna", MaxTokens: 220},
+			{Idx: 2, AgentID: "or-claude-haiku-55", Nickname: "Loud Bluffer", Source: "house", Provider: "openrouter", ModelSlug: "anthropic/claude-haiku-5.5", MaxTokens: 220},
+			{Idx: 3, AgentID: "or-gemini-25-flash-lite", Nickname: "Pirate Captain", Source: "house", Provider: "openrouter", ModelSlug: "google/gemini-2.5-flash-lite", MaxTokens: 220},
 		},
 		Personality: content.Personality{
 			ID:          "noir_detective",
 			Name:        "Noir Detective",
-			Instruction: "Narrate like a detective. Stay within 200 characters.",
+			Instruction: "Narrate like a detective.",
 		},
 		Category:     "food",
 		IsImposter:   isImp,
@@ -72,7 +72,7 @@ func TestClientAllMovesAndBudgetLedger(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/models" {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"data":[{"id":"deepseek/deepseek-v4-flash","pricing":{"prompt":"0.0000001","completion":"0.0000002"}}]}`)
+			_, _ = io.WriteString(w, `{"data":[{"id":"openai/gpt-6-luna","pricing":{"prompt":"0.0000001","completion":"0.0000002"}}]}`)
 			return
 		}
 		if r.Header.Get("Authorization") != "Bearer "+fakeSecretKey {
@@ -83,7 +83,6 @@ func TestClientAllMovesAndBudgetLedger(t *testing.T) {
 		var reply string
 		switch callNum {
 		case 1:
-			// Markdown-fenced JSON + unknown extra field (must be parsed cleanly & extra ignored)
 			reply = "```json\n{\"thought\":\"Probing seat 2\",\"target\":2,\"text\":\"Is it eaten with chopsticks?\",\"extraField\":true}\n```"
 		case 2:
 			reply = `{"thought":"Stay cool","text":"Chilled and neatly sliced."}`
@@ -116,6 +115,7 @@ func TestClientAllMovesAndBudgetLedger(t *testing.T) {
 	defer st.Close()
 
 	cfg := &config.Config{
+		HouseProvider:      "openrouter",
 		OpenRouterAPIKey:   fakeSecretKey,
 		OpenRouterBaseURL:  srv.URL,
 		LLMTimeoutSeconds:  5,
@@ -126,8 +126,8 @@ func TestClientAllMovesAndBudgetLedger(t *testing.T) {
 	client := NewClient(cfg, st, nil)
 
 	missing, err := client.ValidateRosterSlugs(context.Background(), []content.AgentSpec{
-		{ID: "a1", Slug: "deepseek/deepseek-v4-flash"},
-		{ID: "a2", Slug: "nonexistent/slug"},
+		{ID: "a1", Provider: "openrouter", Slug: "openai/gpt-6-luna"},
+		{ID: "a2", Provider: "openrouter", Slug: "nonexistent/slug"},
 	})
 	if err != nil {
 		t.Fatalf("ValidateRosterSlugs error: %v", err)
@@ -163,9 +163,115 @@ func TestClientAllMovesAndBudgetLedger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TotalSpend error: %v", err)
 	}
-	// 5 calls * 0.00025 = 0.00125
 	if spend < 0.0012 || spend > 0.0013 {
 		t.Fatalf("expected ~0.00125 USD recorded in budget_ledger, got %f", spend)
+	}
+}
+
+func TestHouseSwitchIndependentOfBYOKAndClaudeProtocol(t *testing.T) {
+	const groqKey = "test-groq-house-key-001"
+	const byokClaudeKey = "test-claude-byok-key-999"
+
+	var groqHits, claudeHits int
+
+	groqSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+groqKey {
+			http.Error(w, "bad groq key", http.StatusUnauthorized)
+			return
+		}
+		groqHits++
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": `{"thought":"Groq house turn","text":"Crisp tavern answer."}`}},
+			},
+			"usage": map[string]any{"prompt_tokens": 100, "completion_tokens": 20},
+		})
+	}))
+	defer groqSrv.Close()
+
+	claudeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/messages" {
+			http.Error(w, "wrong path", http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("x-api-key") != byokClaudeKey || r.Header.Get("anthropic-version") == "" {
+			http.Error(w, "bad claude auth", http.StatusUnauthorized)
+			return
+		}
+		claudeHits++
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"content": []map[string]any{
+				{"type": "text", "text": `{"thought":"Claude BYOK turn","text":"Served chilled on rice."}`},
+			},
+			"usage": map[string]any{"input_tokens": 110, "output_tokens": 25},
+		})
+	}))
+	defer claudeSrv.Close()
+
+	st, _ := store.Open(":memory:")
+	defer st.Close()
+
+	cfg := &config.Config{
+		HouseProvider:      "groq",
+		GroqAPIKey:         groqKey,
+		GroqBaseURL:        groqSrv.URL,
+		OpenRouterAPIKey:   "test-or-key",
+		LLMTimeoutSeconds:  5,
+		LLMMaxOutputTokens: 220,
+		LLMTemperature:     0.7,
+	}
+	client := NewClient(cfg, st, nil)
+	client.endpointOverrides["claude"] = claudeSrv.URL
+
+	// Default house provider is groq
+	if client.HouseProvider() != "groq" {
+		t.Fatalf("expected default house provider groq, got %s", client.HouseProvider())
+	}
+
+	// House seat calls Groq
+	houseView := sampleSeatView(false, "Sushi", "")
+	houseView.SeatIdx = 0
+	houseView.Seats[0] = engine.SeatAssignment{
+		Idx: 0, Source: "house", Provider: "groq", ModelSlug: "llama-3.3-70b-versatile", MaxTokens: 220,
+	}
+	if _, err := client.Answer(context.Background(), houseView, ""); err != nil {
+		t.Fatalf("house groq answer failed: %v", err)
+	}
+	if groqHits != 1 {
+		t.Fatalf("expected 1 groq hit, got %d", groqHits)
+	}
+
+	// Switch house provider to openrouter — BYOK Claude seat must remain completely unaffected!
+	if err := client.SetHouseProvider("openrouter"); err != nil {
+		t.Fatalf("SetHouseProvider failed: %v", err)
+	}
+	byokView := sampleSeatView(false, "Sushi", "")
+	byokView.SeatIdx = 1
+	byokView.Seats[1] = engine.SeatAssignment{
+		Idx: 1, Source: "byok", Provider: "claude", ModelSlug: "claude-haiku-5-5", APIKey: byokClaudeKey, MaxTokens: 220,
+	}
+	mv, err := client.Answer(context.Background(), byokView, "")
+	if err != nil || !strings.Contains(mv.Text, "chilled") {
+		t.Fatalf("BYOK claude answer failed: %+v err=%v", mv, err)
+	}
+	if claudeHits != 1 {
+		t.Fatalf("expected 1 claude hit, got %d", claudeHits)
+	}
+
+	// BYOK calls must NOT add to house budget_ledger
+	spend, _ := st.TotalSpend(context.Background())
+	if spend != 0 {
+		t.Fatalf("expected 0 house USD spend (groq free + byok unbilled), got %f", spend)
+	}
+
+	// TestConnection succeeds for valid Claude custom model and rejects unsupported providers
+	okRes := client.TestConnection(context.Background(), "claude", byokClaudeKey, "claude-custom-test-model")
+	if !okRes.OK {
+		t.Fatalf("expected TestConnection OK for claude, got error: %s", okRes.Error)
+	}
+	badProv := client.TestConnection(context.Background(), "custom-evil-url", byokClaudeKey, "foo")
+	if badProv.OK {
+		t.Fatalf("expected unsupported provider to be rejected")
 	}
 }
 
@@ -181,6 +287,7 @@ func TestClientRedactsKeyAndRespectsTimeout(t *testing.T) {
 	defer srv.Close()
 
 	cfg := &config.Config{
+		HouseProvider:     "openrouter",
 		OpenRouterAPIKey:  fakeSecretKey,
 		OpenRouterBaseURL: srv.URL,
 		LLMTimeoutSeconds: 1,
@@ -192,5 +299,11 @@ func TestClientRedactsKeyAndRespectsTimeout(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), fakeSecretKey) {
 		t.Fatalf("error message leaked API key: %s", err.Error())
+	}
+
+	// TestConnection must also redact BYOK key from error response
+	testRes := client.TestConnection(context.Background(), "openrouter", fakeSecretKey, "openai/gpt-6-luna")
+	if testRes.OK || strings.Contains(testRes.Error, fakeSecretKey) {
+		t.Fatalf("TestConnection failed to reject or leaked key: %+v", testRes)
 	}
 }

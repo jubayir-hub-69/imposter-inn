@@ -284,8 +284,8 @@ func TestDetectiveModeSSEWithholdsSpoilersUntilRevealAndSupportsResume(t *testin
 			sidCookie = c
 		}
 	}
-	if sidCookie == nil || !sidCookie.HttpOnly || sidCookie.SameSite != http.SameSiteLaxMode {
-		t.Fatalf("expected HttpOnly SameSite=Lax session cookie, got %+v", sidCookie)
+	if sidCookie == nil || !sidCookie.HttpOnly || sidCookie.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("expected HttpOnly SameSite=Strict signed session cookie, got %+v", sidCookie)
 	}
 
 	var created struct {
@@ -462,6 +462,84 @@ func TestAdminSeedMatchAuthAndExecution(t *testing.T) {
 	srv.Handler().ServeHTTP(arec, auth)
 	if arec.Code != http.StatusCreated {
 		t.Fatalf("expected 201 on authorized admin seed, got %d: %s", arec.Code, arec.Body.String())
+	}
+}
+
+func TestHouseSwitchBYOKLeaderboardAndAntiHijacking(t *testing.T) {
+	srv, st, bundle := newTestServer(t, 0)
+
+	// 1. Cross-origin POST must be blocked with 403
+	evilPost := httptest.NewRequest(http.MethodPost, "/api/settings/house-provider", strings.NewReader(`{"provider":"openrouter"}`))
+	evilPost.RemoteAddr = "127.0.0.1:50001"
+	evilPost.Header.Set("Origin", "https://evil.attacker")
+	evilRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(evilRec, evilPost)
+	if evilRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin POST, got %d", evilRec.Code)
+	}
+
+	// 2. Localhost switch from default groq -> openrouter persists in SQLite & updates /api/roster
+	cfgReq := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	cfgReq.RemoteAddr = "127.0.0.1:50002"
+	cfgRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(cfgRec, cfgReq)
+	var cfgResp struct {
+		HouseProvider string `json:"houseProvider"`
+		CSRFToken     string `json:"csrfToken"`
+	}
+	_ = json.NewDecoder(cfgRec.Body).Decode(&cfgResp)
+	if cfgResp.HouseProvider != "groq" || cfgResp.CSRFToken == "" {
+		t.Fatalf("expected default groq and csrfToken, got %+v", cfgResp)
+	}
+	cookies := cfgRec.Result().Cookies()
+
+	swReq := httptest.NewRequest(http.MethodPost, "/api/settings/house-provider", strings.NewReader(`{"provider":"openrouter"}`))
+	swReq.RemoteAddr = "127.0.0.1:50002"
+	swReq.Header.Set("Origin", "https://imposterinn.example")
+	swReq.Header.Set("X-CSRF-Token", cfgResp.CSRFToken)
+	for _, c := range cookies {
+		swReq.AddCookie(c)
+	}
+	swRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(swRec, swReq)
+	if swRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 switching house provider, got %d: %s", swRec.Code, swRec.Body.String())
+	}
+	saved, _ := st.GetSetting(context.Background(), settingHouseProv)
+	if saved != "openrouter" {
+		t.Fatalf("expected house_provider persisted as openrouter, got %q", saved)
+	}
+
+	// 3. Leaderboard response must preserve BYOK models formatted as "<Model> (BYOK)"
+	board := buildLeaderboardResponse(
+		bundle,
+		"groq",
+		[]OnChainAgentStats{
+			{
+				Key:    "Claude Opus (BYOK)|byok",
+				Label:  "Claude Opus",
+				Source: "byok",
+				Knowing: ModeCounters{
+					Games:            6,
+					ImposterGames:    6,
+					ImposterSurvived: 5,
+				},
+			},
+		},
+		nil,
+		"https://onyx.testnets.gno.land/r/test/imposterinn",
+		"gno.land/r/test/imposterinn",
+		"onyx-1",
+		"on-chain",
+	)
+	foundBYOK := false
+	for _, row := range board.BestLiar {
+		if row.Source == "byok" && row.ModelLabel == "Claude Opus (BYOK)" && row.Ranked && row.Rate == 83 {
+			foundBYOK = true
+		}
+	}
+	if !foundBYOK {
+		t.Fatalf("expected 'Claude Opus (BYOK)' ranked on BestLiar board, got %+v", board.BestLiar)
 	}
 }
 

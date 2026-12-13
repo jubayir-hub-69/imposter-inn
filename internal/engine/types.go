@@ -24,14 +24,29 @@ const (
 	FallbackText     = "..."
 )
 
+// SeatConfig describes a single player seat requested for a match.
+// APIKey is held strictly in memory for the lifetime of RunMatch and never serialized or logged.
+type SeatConfig struct {
+	Source      string `json:"source"`   // "house" | "byok"
+	AgentID     string `json:"agentId"`  // House model ID when source=="house"
+	Provider    string `json:"provider"` // House: "groq"|"openrouter"; BYOK: one of the 7 providers
+	ModelID     string `json:"modelId"`  // Provider model ID/slug
+	ModelLabel  string `json:"modelLabel,omitempty"`
+	APIKey      string `json:"-"` // Never marshal, never log, never persist
+	CustomModel bool   `json:"customModel,omitempty"`
+}
+
 type MatchRequest struct {
-	MatchID      string
-	Mode         string // "knowing" | "chaos"
-	SeatAgentIDs [4]string
-	Detective    bool
-	VisitorID    string
-	IPHash       string
-	Featured     bool
+	MatchID       string
+	Mode          string // "knowing" | "chaos"
+	HouseProvider string // Active house provider ("groq" | "openrouter"); affects ONLY house seats
+	Seats         [4]SeatConfig
+	HasSeatSpecs  bool
+	SeatAgentIDs  [4]string // Legacy house-only shorthand (kept compatible with CLI & tests)
+	Detective     bool
+	VisitorID     string
+	IPHash        string
+	Featured      bool
 	// Optional deterministic test hooks (zero-valued in normal live play)
 	ForcedScenarioID string
 	ForcedImposter   int // -1 for random
@@ -45,17 +60,21 @@ type Event struct {
 }
 
 type SeatAssignment struct {
-	Idx        int    `json:"idx"`
-	AgentID    string `json:"agentId"`
-	Label      string `json:"label"`
-	Nickname   string `json:"nickname"`
-	Mascot     string `json:"mascot"`
-	Source     string `json:"source"`
-	Tier       string `json:"tier"`
-	KeyRole    string `json:"-"`
-	Address    string `json:"-"`
-	ModelSlug  string `json:"-"`
-	MaxTokens  int    `json:"-"`
+	Idx           int    `json:"idx"`
+	AgentID       string `json:"agentId"`
+	Label         string `json:"label"`
+	Nickname      string `json:"nickname"` // Dealt personality display name (separate from model!)
+	Mascot        string `json:"mascot"`   // Personality ID for avatar/sprite lookup
+	Avatar        string `json:"avatar"`   // Pixel-art character portrait URL
+	PersonalityID string `json:"personalityId,omitempty"`
+	Source        string `json:"source"`   // "house" | "byok"
+	Provider      string `json:"provider"` // Provider identifier (never contains keys)
+	Tier          string `json:"tier"`
+	KeyRole       string `json:"-"`
+	Address       string `json:"-"`
+	ModelSlug     string `json:"-"`
+	MaxTokens     int    `json:"-"`
+	APIKey        string `json:"-"` // Strictly ephemeral in-memory BYOK key; wiped on exit
 }
 
 type PublicMessage struct {
@@ -115,7 +134,7 @@ type AgentProvider interface {
 }
 
 // ChainBackend abstracts on-chain referee calls so engine unit tests can run offline with a mock
-// while production and Phase 2 E2E run against the live onyx-1 gnoclient.
+// while production and E2E run against the live Gno chain client.
 type ChainBackend interface {
 	AddressForRole(role string) (string, error)
 	RealmPath() string
@@ -187,6 +206,29 @@ func SanitizeText(raw string, maxRunes int) string {
 		out = out[:len(out)-size]
 	}
 	return out
+}
+
+// SanitizeRealmSlug produces a safe [a-z0-9-_] slug (max 60 chars) accepted by realm validateSlug.
+func SanitizeRealmSlug(raw string) string {
+	var b strings.Builder
+	lastDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
+			b.WriteRune(r)
+			lastDash = false
+		} else if !lastDash && b.Len() > 0 {
+			b.WriteByte('-')
+			lastDash = true
+		}
+		if b.Len() >= 60 {
+			break
+		}
+	}
+	s := strings.Trim(b.String(), "-_")
+	if s == "" {
+		return "model"
+	}
+	return s
 }
 
 func ModeToInt(mode string) int {

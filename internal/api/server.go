@@ -19,21 +19,34 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"imposter-inn/internal/config"
 	"imposter-inn/internal/content"
 	"imposter-inn/internal/engine"
+	"imposter-inn/internal/llm"
 	"imposter-inn/internal/store"
 )
 
 const (
-	sessionCookieName = "imposter_inn_sid"
-	maxJSONBodyBytes  = 16 << 10 // 16 KiB
-	sseHeartbeatEvery = 15 * time.Second
-	boardCacheTTL     = 20 * time.Second
+	sessionCookieName  = "imposter_inn_sid"
+	maxJSONBodyBytes   = 32 << 10 // 32 KiB
+	sseHeartbeatEvery  = 15 * time.Second
+	boardCacheTTL      = 20 * time.Second
+	maxBYOKTestsPerHr  = 25
+	settingHouseProv   = "house_provider"
 )
+
+// LLMController abstracts house-provider switching and BYOK connection testing.
+type LLMController interface {
+	HouseProvider() string
+	SetHouseProvider(provider string) error
+	HouseProviderReady(provider string) bool
+	IsConfigured() bool
+	TestConnection(ctx context.Context, providerID, apiKey, modelID string) llm.TestResult
+}
 
 type ServerOptions struct {
 	Config       *config.Config
@@ -41,10 +54,39 @@ type ServerOptions struct {
 	Store        *store.Store
 	Engine       *engine.Engine
 	ChainQuery   ChainQueryBackend
+	LLMControl   LLMController
 	WebFS        fs.FS // optional built web/dist filesystem
-	LLMReady     bool
+	LLMReady     bool  // fallback when LLMControl is nil (e.g. unit tests)
 	ScriptedMode bool
 	Logger       *slog.Logger
+}
+
+type byokRateBucket struct {
+	mu   sync.Mutex
+	hits map[string][]time.Time
+}
+
+func (b *byokRateBucket) allow(key string, limit int, window time.Duration) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.hits == nil {
+		b.hits = make(map[string][]time.Time)
+	}
+	now := time.Now()
+	cutoff := now.Add(-window)
+	prev := b.hits[key]
+	kept := prev[:0]
+	for _, ts := range prev {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= limit {
+		b.hits[key] = kept
+		return false
+	}
+	b.hits[key] = append(kept, now)
+	return true
 }
 
 type Server struct {
@@ -53,17 +95,21 @@ type Server struct {
 	store        *store.Store
 	engine       *engine.Engine
 	chainQuery   ChainQueryBackend
+	llmControl   LLMController
 	webFS        fs.FS
 	llmReady     bool
 	scriptedMode bool
 	logger       *slog.Logger
 	startedAt    time.Time
+	hmacKey      []byte
 
-	killSwitch atomic.Bool
-	hub        *matchHub
-	boardCache leaderboardCache
-	mux        *http.ServeMux
-	handler    http.Handler
+	houseProvFallback atomic.Value // used only if llmControl == nil
+	killSwitch        atomic.Bool
+	hub               *matchHub
+	boardCache        leaderboardCache
+	byokTestLimiter   byokRateBucket
+	mux               *http.ServeMux
+	handler           http.Handler
 }
 
 func NewServer(opts ServerOptions) *Server {
@@ -71,20 +117,37 @@ func NewServer(opts ServerOptions) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
+
+	secret := strings.TrimSpace(opts.Config.SessionSecret)
+	var keyBytes []byte
+	if secret != "" {
+		keyBytes = []byte(secret)
+	} else {
+		keyBytes = make([]byte, 32)
+		_, _ = rand.Read(keyBytes)
+	}
+
 	s := &Server{
 		cfg:          opts.Config,
 		bundle:       opts.Bundle,
 		store:        opts.Store,
 		engine:       opts.Engine,
 		chainQuery:   opts.ChainQuery,
+		llmControl:   opts.LLMControl,
 		webFS:        opts.WebFS,
 		llmReady:     opts.LLMReady,
 		scriptedMode: opts.ScriptedMode,
 		logger:       logger,
 		startedAt:    time.Now(),
+		hmacKey:      keyBytes,
 		hub:          newMatchHub(),
 		mux:          http.NewServeMux(),
 	}
+	hp := strings.ToLower(strings.TrimSpace(opts.Config.HouseProvider))
+	if hp != "openrouter" {
+		hp = "groq"
+	}
+	s.houseProvFallback.Store(hp)
 	s.killSwitch.Store(opts.Config.KillSwitch)
 
 	s.registerRoutes()
@@ -96,12 +159,35 @@ func (s *Server) Handler() http.Handler {
 	return s.handler
 }
 
+func (s *Server) activeHouseProvider() string {
+	if s.llmControl != nil {
+		return s.llmControl.HouseProvider()
+	}
+	if v, ok := s.houseProvFallback.Load().(string); ok && v != "" {
+		return v
+	}
+	return "groq"
+}
+
+func (s *Server) isHouseProviderReady(p string) bool {
+	if s.llmControl != nil {
+		return s.llmControl.HouseProviderReady(p)
+	}
+	return s.llmReady
+}
+
+func (s *Server) isActiveHouseReady() bool {
+	return s.isHouseProviderReady(s.activeHouseProvider())
+}
+
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/roster", s.handleRoster)
 	s.mux.HandleFunc("POST /api/matches", s.handleCreateMatch)
 	s.mux.HandleFunc("GET /api/matches/{id}/events", s.handleMatchEvents)
 	s.mux.HandleFunc("GET /api/matches/{id}", s.handleGetMatch)
 	s.mux.HandleFunc("POST /api/matches/{id}/abort", s.handleAbortMatch)
+	s.mux.HandleFunc("POST /api/byok/test", s.handleBYOKTest)
+	s.mux.HandleFunc("POST /api/settings/house-provider", s.handleSetHouseProvider)
 	s.mux.HandleFunc("GET /api/replays", s.handleListReplays)
 	s.mux.HandleFunc("GET /api/replays/{id}", s.handleGetReplay)
 	s.mux.HandleFunc("GET /api/leaderboard", s.handleLeaderboard)
@@ -121,7 +207,8 @@ func (s *Server) isHTTPS() bool {
 	return strings.HasPrefix(strings.ToLower(s.cfg.PublicBaseURL), "https://")
 }
 
-// withSecurityMiddleware enforces Section 12 headers and strict CORS (no wildcard).
+// withSecurityMiddleware enforces strict CSP, HSTS, frame denial, strict CORS,
+// and blocks cross-site mutating requests against session hijacking / CSRF.
 func (s *Server) withSecurityMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -130,7 +217,7 @@ func (s *Server) withSecurityMiddleware(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set(
 			"Content-Security-Policy",
-			"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+			"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 		)
 		if s.isHTTPS() {
 			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
@@ -140,24 +227,53 @@ func (s *Server) withSecurityMiddleware(next http.Handler) http.Handler {
 		origin := r.Header.Get("Origin")
 		if origin != "" {
 			h.Add("Vary", "Origin")
-			if s.cfg.AllowedOrigin != "" && origin == s.cfg.AllowedOrigin {
+			if s.isAllowedOrigin(r, origin) {
 				h.Set("Access-Control-Allow-Origin", origin)
 				h.Set("Access-Control-Allow-Credentials", "true")
 				h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-				h.Set("Access-Control-Allow-Headers", "Content-Type, Last-Event-ID")
+				h.Set("Access-Control-Allow-Headers", "Content-Type, Last-Event-ID, X-CSRF-Token, X-Admin-Token")
 			}
 			if r.Method == http.MethodOptions {
-				if origin == s.cfg.AllowedOrigin {
+				if s.isAllowedOrigin(r, origin) {
 					w.WriteHeader(http.StatusNoContent)
 				} else {
 					w.WriteHeader(http.StatusForbidden)
 				}
 				return
 			}
+			// Reject cross-site mutating requests outright (CSRF / session hijacking protection).
+			if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete {
+				if !s.isAllowedOrigin(r, origin) {
+					writeJSON(w, http.StatusForbidden, map[string]any{"error": "cross-origin mutation blocked"})
+					return
+				}
+			}
+		}
+
+		// Reject cross-site Sec-Fetch-Site headers on mutating requests.
+		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete {
+			sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+			if sfs == "cross-site" {
+				writeJSON(w, http.StatusForbidden, map[string]any{"error": "cross-site request blocked"})
+				return
+			}
 		}
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) isAllowedOrigin(r *http.Request, origin string) bool {
+	if s.cfg.AllowedOrigin != "" && origin == s.cfg.AllowedOrigin {
+		return true
+	}
+	// Also permit exact same-host origin (e.g. 127.0.0.1 vs localhost during local testing).
+	if r.Host != "" {
+		if origin == "http://"+r.Host || origin == "https://"+r.Host {
+			return true
+		}
+	}
+	return false
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -172,31 +288,78 @@ func randomHex128() string {
 	return hex.EncodeToString(b[:])
 }
 
+func (s *Server) signSession(sid, ipHash string) string {
+	mac := hmac.New(sha256.New, s.hmacKey)
+	mac.Write([]byte("sid|" + sid + "|" + ipHash))
+	sig := hex.EncodeToString(mac.Sum(nil))[:32]
+	return sid + "." + sig
+}
+
+func (s *Server) csrfTokenFor(sid string) string {
+	mac := hmac.New(sha256.New, s.hmacKey)
+	mac.Write([]byte("csrf|" + sid))
+	return hex.EncodeToString(mac.Sum(nil))[:32]
+}
+
+// readVisitorID verifies the HMAC-signed session cookie bound to the client IP hash,
+// defending against cookie forgery and session hijacking.
 func (s *Server) readVisitorID(r *http.Request) string {
 	c, err := r.Cookie(sessionCookieName)
 	if err != nil {
 		return ""
 	}
-	v := strings.TrimSpace(c.Value)
-	if len(v) != 32 {
+	raw := strings.TrimSpace(c.Value)
+	sid, sig, ok := strings.Cut(raw, ".")
+	if !ok || len(sid) != 32 || len(sig) != 32 {
 		return ""
 	}
-	if _, err := hex.DecodeString(v); err != nil {
+	if _, err := hex.DecodeString(sid); err != nil {
 		return ""
 	}
-	return v
+	expected := s.signSession(sid, s.hashClientIP(r))
+	if subtle.ConstantTimeCompare([]byte(raw), []byte(expected)) != 1 {
+		return ""
+	}
+	return sid
 }
 
-func (s *Server) setSessionCookie(w http.ResponseWriter, token string) {
+func (s *Server) ensureSession(w http.ResponseWriter, r *http.Request) string {
+	if sid := s.readVisitorID(r); sid != "" {
+		return sid
+	}
+	newSID := randomHex128()
+	s.setSessionCookie(w, r, newSID)
+	return newSID
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, sid string) {
+	signed := s.signSession(sid, s.hashClientIP(r))
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
-		Value:    token,
+		Value:    signed,
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   s.isHTTPS(),
-		SameSite: http.SameSiteLaxMode,
+		SameSite: http.SameSiteStrictMode,
 		MaxAge:   86400 * 7,
 	})
+}
+
+// verifyCSRF enforces the per-session anti-CSRF token when a signed session cookie is present.
+func (s *Server) verifyCSRF(r *http.Request, sid string) bool {
+	if sid == "" {
+		return true // New visitors without an existing session cookie are protected by Origin/Sec-Fetch-Site
+	}
+	provided := strings.TrimSpace(r.Header.Get("X-CSRF-Token"))
+	if provided == "" {
+		// Allow direct CLI/test callers without browser Origin header only if no Origin & no Sec-Fetch-Mode
+		if r.Header.Get("Origin") == "" && r.Header.Get("Sec-Fetch-Mode") == "" {
+			return true
+		}
+		return false
+	}
+	expected := s.csrfTokenFor(sid)
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
 }
 
 func (s *Server) hashClientIP(r *http.Request) string {
@@ -204,7 +367,6 @@ func (s *Server) hashClientIP(r *http.Request) string {
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	// Trust X-Forwarded-For ONLY when the immediate peer is loopback (e.g. local Caddy proxy).
 	ip := net.ParseIP(strings.TrimSpace(host))
 	if ip != nil && ip.IsLoopback() {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
@@ -214,12 +376,8 @@ func (s *Server) hashClientIP(r *http.Request) string {
 			}
 		}
 	}
-	secret := s.cfg.SessionSecret
-	if secret == "" {
-		secret = "imposter-inn-ephemeral-hmac-key"
-	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(host))
+	mac := hmac.New(sha256.New, s.hmacKey)
+	mac.Write([]byte("ip|" + host))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
@@ -238,45 +396,64 @@ func (s *Server) handleRoster(w http.ResponseWriter, r *http.Request) {
 	board := s.getLeaderboardCached(r.Context())
 	statsMap := make(map[string]LeaderboardRow, len(board.SharpestNose))
 	for _, row := range board.SharpestNose {
-		statsMap[row.AgentID] = row
+		if row.Source == "house" {
+			statsMap[strings.ToLower(row.ModelLabel)] = row
+		}
 	}
 
 	type rosterItem struct {
 		ID        string `json:"id"`
 		Label     string `json:"label"`
 		Slug      string `json:"slug"`
+		Provider  string `json:"provider"`
 		Tier      string `json:"tier"`
+		PriceNote string `json:"priceNote,omitempty"`
 		MaxTokens int    `json:"maxTokens"`
-		Mascot    string `json:"mascot"`
-		Nickname  string `json:"nickname"`
 		Games     int    `json:"games"`
 		WinRate   int    `json:"winRate"`
 		Ranked    bool   `json:"ranked"`
 	}
 
-	out := make([]rosterItem, 0, len(s.bundle.Roster))
-	for _, a := range s.bundle.Roster {
-		st := statsMap[a.ID]
+	hp := s.activeHouseProvider()
+	models := s.bundle.HouseModelsForProvider(hp)
+	out := make([]rosterItem, 0, len(models))
+	for _, a := range models {
+		st := statsMap[strings.ToLower(a.Label)]
 		out = append(out, rosterItem{
 			ID:        a.ID,
 			Label:     a.Label,
 			Slug:      a.Slug,
+			Provider:  a.Provider,
 			Tier:      a.Tier,
+			PriceNote: a.PriceNote,
 			MaxTokens: a.MaxTokens,
-			Mascot:    a.Mascot,
-			Nickname:  a.Nickname,
 			Games:     st.Games,
 			WinRate:   st.Rate,
 			Ranked:    st.Ranked,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"houseProvider": hp,
+		"models":        out,
+		"agents":        out, // Backwards-compatible alias
+	})
+}
+
+type seatRequestPayload struct {
+	Source      string `json:"source"`   // "house" | "byok"
+	AgentID     string `json:"agentId"`  // House model ID when source == "house"
+	Provider    string `json:"provider"` // BYOK provider id
+	ModelID     string `json:"modelId"`  // BYOK model slug
+	ModelLabel  string `json:"modelLabel,omitempty"`
+	APIKey      string `json:"apiKey,omitempty"` // Ephemeral in-memory only; never logged/stored/returned
+	CustomModel bool   `json:"customModel,omitempty"`
 }
 
 type createMatchPayload struct {
-	Mode         string   `json:"mode"`
-	SeatAgentIDs []string `json:"seatAgentIds"`
-	Detective    bool     `json:"detective"`
+	Mode         string               `json:"mode"`
+	Seats        []seatRequestPayload `json:"seats,omitempty"`
+	SeatAgentIDs []string             `json:"seatAgentIds,omitempty"`
+	Detective    bool                 `json:"detective"`
 }
 
 func (s *Server) suggestReplayID(ctx context.Context, mode string) string {
@@ -295,6 +472,12 @@ func (s *Server) suggestReplayID(ctx context.Context, mode string) string {
 }
 
 func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
+	existingSID := s.readVisitorID(r)
+	if !s.verifyCSRF(r, existingSID) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "invalid session token; refresh the page and retry"})
+		return
+	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
 	var req createMatchPayload
 	dec := json.NewDecoder(r.Body)
@@ -307,26 +490,96 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "mode must be 'knowing' or 'chaos'"})
 		return
 	}
-	if len(req.SeatAgentIDs) != 4 {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "seatAgentIds must contain exactly 4 agents"})
-		return
-	}
-	seen := make(map[string]bool, 4)
-	var seats [4]string
-	for i, id := range req.SeatAgentIDs {
-		if _, ok := s.bundle.AgentByID(id); !ok {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("unknown agent id: %s", id)})
+
+	hp := s.activeHouseProvider()
+	var seatConfigs [4]engine.SeatConfig
+	var hasHouseSeat bool
+
+	if len(req.Seats) > 0 {
+		if len(req.Seats) != 4 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "seats must contain exactly 4 entries"})
 			return
 		}
-		if seen[id] {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "duplicate agent id in seats"})
+		for i, sp := range req.Seats {
+			src := strings.ToLower(strings.TrimSpace(sp.Source))
+			if src == "" {
+				src = "house"
+			}
+			if src == "byok" {
+				prov, ok := s.bundle.BYOKProvider(sp.Provider)
+				if !ok {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("seat %d: unsupported BYOK provider", i+1)})
+					return
+				}
+				modelID := strings.TrimSpace(sp.ModelID)
+				if modelID == "" || len(modelID) > 128 || strings.ContainsAny(modelID, " \t\r\n") {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("seat %d: invalid BYOK model ID", i+1)})
+					return
+				}
+				if strings.TrimSpace(sp.APIKey) == "" {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("seat %d: BYOK API key is required", i+1)})
+					return
+				}
+				seatConfigs[i] = engine.SeatConfig{
+					Source:      "byok",
+					Provider:    prov.ID,
+					ModelID:     modelID,
+					ModelLabel:  strings.TrimSpace(sp.ModelLabel),
+					APIKey:      strings.TrimSpace(sp.APIKey),
+					CustomModel: sp.CustomModel,
+				}
+			} else if src == "house" {
+				hasHouseSeat = true
+				aid := strings.TrimSpace(sp.AgentID)
+				spec, ok := s.bundle.HouseModelForProvider(hp, aid)
+				if !ok {
+					spec, ok = s.bundle.AgentByID(aid)
+				}
+				if !ok {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("seat %d: unknown house model id %q", i+1, aid)})
+					return
+				}
+				seatConfigs[i] = engine.SeatConfig{
+					Source:   "house",
+					AgentID:  spec.ID,
+					Provider: spec.Provider,
+					ModelID:  spec.Slug,
+				}
+			} else {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("seat %d: source must be 'house' or 'byok'", i+1)})
+				return
+			}
+		}
+	} else {
+		// Backwards-compatible house-only payload
+		if len(req.SeatAgentIDs) != 4 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "seats or seatAgentIds must contain exactly 4 entries"})
 			return
 		}
-		seen[id] = true
-		seats[i] = id
+		hasHouseSeat = true
+		for i, id := range req.SeatAgentIDs {
+			spec, ok := s.bundle.HouseModelForProvider(hp, id)
+			if !ok {
+				spec, ok = s.bundle.AgentByID(id)
+			}
+			if !ok {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("unknown agent id: %s", id)})
+				return
+			}
+			seatConfigs[i] = engine.SeatConfig{
+				Source:   "house",
+				AgentID:  spec.ID,
+				Provider: spec.Provider,
+				ModelID:  spec.Slug,
+			}
+		}
 	}
 
 	deny429 := func(reason string) {
+		// Wipe any submitted BYOK keys on denial.
+		for i := 0; i < 4; i++ {
+			seatConfigs[i].APIKey = ""
+		}
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{
 			"reason":           reason,
 			"replaySuggestion": s.suggestReplayID(r.Context(), req.Mode),
@@ -339,9 +592,9 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 2. LLM readiness check (unless explicitly running in scripted demo mode)
-	if !s.llmReady && !s.scriptedMode {
-		deny429("Live AI dealer key is not active yet. Enjoy a featured on-chain replay right now!")
+	// 2. House LLM readiness check (ONLY required when at least one seat uses a House model!)
+	if hasHouseSeat && !s.isActiveHouseReady() && !s.scriptedMode {
+		deny429(fmt.Sprintf("House %s API key is not active yet. Add BYOK keys for all 4 seats or enjoy a featured on-chain replay!", strings.ToUpper(hp)))
 		return
 	}
 
@@ -355,17 +608,18 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	dayAgo := now.Add(-24 * time.Hour).Unix()
 	hourAgo := now.Add(-1 * time.Hour).Unix()
+	ipHash := s.hashClientIP(r)
 
 	if s.store != nil {
-		if !s.scriptedMode {
+		if hasHouseSeat && !s.scriptedMode {
 			dailySpend, err := s.store.SpendSince(r.Context(), dayAgo)
 			if err == nil && s.cfg.DailyBudgetUSD > 0 && dailySpend >= s.cfg.DailyBudgetUSD {
-				deny429("Today's tavern house budget is spent. Watch a featured on-chain replay!")
+				deny429("Today's tavern house budget is spent. Try a BYOK match or watch a featured on-chain replay!")
 				return
 			}
 			totalSpend, err := s.store.TotalSpend(r.Context())
 			if err == nil && s.cfg.TotalBudgetUSD > 0 && totalSpend >= s.cfg.TotalBudgetUSD {
-				deny429("The hackathon house budget is complete. Explore our featured on-chain replays!")
+				deny429("The hackathon house budget is complete. Try BYOK seats or explore our featured on-chain replays!")
 				return
 			}
 		}
@@ -376,8 +630,6 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		existingSID := s.readVisitorID(r)
-		ipHash := s.hashClientIP(r)
 		visitorHourly, err := s.store.CountVisitorMatchesSince(r.Context(), existingSID, ipHash, hourAgo)
 		if err == nil && s.cfg.MaxMatchesPerVisitorHour > 0 && visitorHourly >= s.cfg.MaxMatchesPerVisitorHour {
 			deny429("You have dealt enough rounds this hour. Watch a replay while the deck cools down!")
@@ -385,20 +637,20 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Rotate 128-bit anonymous session token on match creation (Section 12).
+	// Rotate signed 128-bit anonymous session token on match creation (anti-fixation / hijacking).
 	newSID := randomHex128()
-	s.setSessionCookie(w, newSID)
-	ipHash := s.hashClientIP(r)
+	s.setSessionCookie(w, r, newSID)
 
 	matchID := randomHex128()
 	matchCtx, cancel := context.WithCancel(context.Background())
 	active := s.hub.register(matchID, req.Mode, req.Detective, newSID, cancel)
 
-	// Launch match execution asynchronously in background goroutine.
-	go func() {
+	go func(seatsCopy [4]engine.SeatConfig) {
 		defer cancel()
 		defer func() {
-			// Retain active match handle briefly for late-arriving SSE clients, then clear memory (SQLite holds permanent replay).
+			for i := 0; i < 4; i++ {
+				seatsCopy[i].APIKey = ""
+			}
 			time.AfterFunc(2*time.Minute, func() {
 				s.hub.remove(matchID)
 			})
@@ -407,7 +659,9 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		outcome, err := s.engine.RunMatch(matchCtx, engine.MatchRequest{
 			MatchID:        matchID,
 			Mode:           req.Mode,
-			SeatAgentIDs:   seats,
+			HouseProvider:  hp,
+			Seats:          seatsCopy,
+			HasSeatSpecs:   true,
 			Detective:      req.Detective,
 			VisitorID:      newSID,
 			IPHash:         ipHash,
@@ -424,10 +678,126 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		s.logger.Info("live match settled", "match_id", matchID, "table_id", outcome.TableID, "insiders_win", outcome.InsidersWin)
 		s.boardCache.invalidate()
 		active.finish("settled")
-	}()
+	}(seatConfigs)
 
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"matchId": matchID,
+		"matchId":   matchID,
+		"csrfToken": s.csrfTokenFor(newSID),
+	})
+}
+
+// handleBYOKTest verifies connectivity to one of the 7 official BYOK providers and model ID
+// before allowing a custom model to be saved. Keys are never logged, stored, or echoed back.
+func (s *Server) handleBYOKTest(w http.ResponseWriter, r *http.Request) {
+	sid := s.readVisitorID(r)
+	if !s.verifyCSRF(r, sid) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "invalid session token; refresh and retry"})
+		return
+	}
+
+	ipHash := s.hashClientIP(r)
+	if !s.byokTestLimiter.allow(ipHash, maxBYOKTestsPerHr, time.Hour) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": "Too many connection tests this hour. Please wait a bit."})
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	var body struct {
+		Provider string `json:"provider"`
+		APIKey   string `json:"apiKey"`
+		ModelID  string `json:"modelId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON body"})
+		return
+	}
+
+	if _, ok := s.bundle.BYOKProvider(body.Provider); !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "Unsupported provider."})
+		return
+	}
+	if strings.TrimSpace(body.APIKey) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "API key is required."})
+		return
+	}
+	if strings.TrimSpace(body.ModelID) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "Model ID is required."})
+		return
+	}
+
+	if s.llmControl == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "LLM connection tester unavailable in offline mode."})
+		return
+	}
+
+	res := s.llmControl.TestConnection(r.Context(), body.Provider, body.APIKey, body.ModelID)
+	body.APIKey = "" // Clear immediately
+	if !res.OK {
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handleSetHouseProvider switches ONLY the server's house-model provider between "groq" and "openrouter".
+// Completely independent of user BYOK configurations. Allowed on localhost or with ADMIN_TOKEN.
+func (s *Server) handleSetHouseProvider(w http.ResponseWriter, r *http.Request) {
+	sid := s.readVisitorID(r)
+	if !s.verifyCSRF(r, sid) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "invalid session token"})
+		return
+	}
+
+	authorized := isLoopbackRemote(r.RemoteAddr)
+	if !authorized {
+		expected := strings.TrimSpace(s.cfg.AdminToken)
+		provided := strings.TrimSpace(r.Header.Get("X-Admin-Token"))
+		if expected != "" && provided != "" && subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1 {
+			authorized = true
+		}
+	}
+	if !authorized {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "House provider switching requires localhost access or a valid Admin Token."})
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 2048)
+	var body struct {
+		Provider string `json:"provider"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
+		return
+	}
+
+	target := strings.ToLower(strings.TrimSpace(body.Provider))
+	if target != "groq" && target != "openrouter" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "house provider must be 'groq' or 'openrouter'"})
+		return
+	}
+
+	if s.llmControl != nil {
+		if err := s.llmControl.SetHouseProvider(target); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+	} else {
+		s.houseProvFallback.Store(target)
+	}
+
+	if s.store != nil {
+		_ = s.store.SetSetting(r.Context(), settingHouseProv, target)
+	}
+	s.boardCache.invalidate()
+	s.logger.Info("house model provider switched", "house_provider", target)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"houseProvider": target,
+		"llmReady":      s.isActiveHouseReady(),
+		"houseProvidersReady": map[string]bool{
+			"groq":       s.isHouseProviderReady("groq"),
+			"openrouter": s.isHouseProviderReady("openrouter"),
+		},
 	})
 }
 
@@ -464,7 +834,6 @@ func (s *Server) handleMatchEvents(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 
-	// Check live hub first
 	if active := s.hub.get(matchID); active != nil {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -500,7 +869,6 @@ func (s *Server) handleMatchEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Fallback: match already finished in SQLite -> replay stored events over SSE and close.
 	if s.store == nil {
 		http.NotFound(w, r)
 		return
@@ -585,7 +953,7 @@ func (s *Server) handleGetMatch(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleAbortMatch allows ONLY the session that created a match to stop it early (Section 12).
+// handleAbortMatch allows ONLY the signed session that created a match to stop it early.
 func (s *Server) handleAbortMatch(w http.ResponseWriter, r *http.Request) {
 	matchID := r.PathValue("id")
 	active := s.hub.get(matchID)
@@ -594,7 +962,7 @@ func (s *Server) handleAbortMatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sid := s.readVisitorID(r)
-	if sid == "" || subtle.ConstantTimeCompare([]byte(sid), []byte(active.creatorVisitorID)) != 1 {
+	if sid == "" || !s.verifyCSRF(r, sid) || subtle.ConstantTimeCompare([]byte(sid), []byte(active.creatorVisitorID)) != 1 {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "only the creating session can abort this match"})
 		return
 	}
@@ -662,7 +1030,7 @@ func (s *Server) getLeaderboardCached(ctx context.Context) LeaderboardResponse {
 		realmURL = s.chainQuery.RealmURL()
 	}
 
-	var agentStats []OnChainAgentStats
+	var modelStats []OnChainAgentStats
 	var persStats []OnChainPersonalityStats
 	source := "empty"
 
@@ -670,9 +1038,15 @@ func (s *Server) getLeaderboardCached(ctx context.Context) LeaderboardResponse {
 		qctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
 
-		if rawA, err := s.chainQuery.EvalJSON(qctx, "GetLeaderboard()"); err == nil {
+		// Prefer GetModelLeaderboard() so House and BYOK models appear under their display label|source.
+		if rawM, err := s.chainQuery.EvalJSON(qctx, "GetModelLeaderboard()"); err == nil {
+			if parsed, perr := ParseAgentStatsAminoJSON(rawM); perr == nil {
+				modelStats = parsed
+				source = "on-chain"
+			}
+		} else if rawA, err2 := s.chainQuery.EvalJSON(qctx, "GetLeaderboard()"); err2 == nil {
 			if parsed, perr := ParseAgentStatsAminoJSON(rawA); perr == nil {
-				agentStats = parsed
+				modelStats = parsed
 				source = "on-chain"
 			}
 		}
@@ -683,7 +1057,16 @@ func (s *Server) getLeaderboardCached(ctx context.Context) LeaderboardResponse {
 		}
 	}
 
-	res := buildLeaderboardResponse(s.bundle, agentStats, persStats, realmURL, s.cfg.GnoRealmPath, s.cfg.GnoChainID, source)
+	res := buildLeaderboardResponse(
+		s.bundle,
+		s.activeHouseProvider(),
+		modelStats,
+		persStats,
+		realmURL,
+		s.cfg.GnoRealmPath,
+		s.cfg.GnoChainID,
+		source,
+	)
 	s.boardCache.mu.Lock()
 	s.boardCache.cached = &res
 	s.boardCache.fetched = time.Now()
@@ -708,11 +1091,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			totalRem = maxFloat(0, s.cfg.TotalBudgetUSD-ts)
 		}
 	}
+	hp := s.activeHouseProvider()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":                  "ok",
 		"chainId":                 s.cfg.GnoChainID,
 		"realmPath":               s.cfg.GnoRealmPath,
-		"llmReady":                s.llmReady,
+		"houseProvider":           hp,
+		"llmReady":                s.isActiveHouseReady(),
 		"scriptedMode":            s.scriptedMode,
 		"killSwitch":              s.killSwitch.Load(),
 		"activeMatches":           s.hub.activeCount(),
@@ -722,20 +1107,49 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleConfig(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	sid := s.ensureSession(w, r)
+
 	realmURL := s.cfg.GnoGnowebURL
 	if s.chainQuery != nil {
 		realmURL = s.chainQuery.RealmURL()
 	}
+
+	type publicBYOKProvider struct {
+		ID                  string                    `json:"id"`
+		Name                string                    `json:"name"`
+		KeyPlaceholder      string                    `json:"keyPlaceholder"`
+		SupportsCustomModel bool                      `json:"supportsCustomModel"`
+		Models              []content.BYOKModelOption `json:"models"`
+	}
+	byokList := make([]publicBYOKProvider, 0, len(s.bundle.BYOKProviders))
+	for _, p := range s.bundle.BYOKProviders {
+		byokList = append(byokList, publicBYOKProvider{
+			ID:                  p.ID,
+			Name:                p.Name,
+			KeyPlaceholder:      p.KeyPlaceholder,
+			SupportsCustomModel: p.SupportsCustomModel,
+			Models:              p.Models,
+		})
+	}
+
+	hp := s.activeHouseProvider()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"realmPath":    s.cfg.GnoRealmPath,
-		"realmUrl":     realmURL,
-		"chainId":      s.cfg.GnoChainID,
-		"gnowebUrl":    s.cfg.GnoGnowebURL,
-		"explorerUrl":  s.cfg.GnoExplorerURL,
-		"llmReady":     s.llmReady,
-		"scriptedMode": s.scriptedMode,
-		"killSwitch":   s.killSwitch.Load(),
+		"realmPath":              s.cfg.GnoRealmPath,
+		"realmUrl":               realmURL,
+		"chainId":                s.cfg.GnoChainID,
+		"gnowebUrl":              s.cfg.GnoGnowebURL,
+		"explorerUrl":            s.cfg.GnoExplorerURL,
+		"houseProvider":          hp,
+		"houseProvidersReady":    map[string]bool{"groq": s.isHouseProviderReady("groq"), "openrouter": s.isHouseProviderReady("openrouter")},
+		"canSwitchHouseProvider": isLoopbackRemote(r.RemoteAddr),
+		"llmReady":               s.isActiveHouseReady(),
+		"scriptedMode":           s.scriptedMode,
+		"killSwitch":             s.killSwitch.Load(),
+		"csrfToken":              s.csrfTokenFor(sid),
+		"personalities":          s.bundle.Personalities,
+		"byokProviders":          byokList,
+		"narrator":               s.bundle.Narrator,
 	})
 }
 
@@ -778,17 +1192,18 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		matches24h, _ = s.store.CountMatchesSince(r.Context(), dayAgo)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"killSwitch":      s.killSwitch.Load(),
-		"activeMatches":   s.hub.activeCount(),
-		"matchesLast24h":  matches24h,
-		"dailySpendUsd":   dailySpend,
-		"dailyBudgetUsd":  s.cfg.DailyBudgetUSD,
-		"totalSpendUsd":   totalSpend,
-		"totalBudgetUsd":  s.cfg.TotalBudgetUSD,
-		"llmReady":        s.llmReady,
-		"scriptedMode":    s.scriptedMode,
-		"chainId":         s.cfg.GnoChainID,
-		"realmPath":       s.cfg.GnoRealmPath,
+		"killSwitch":     s.killSwitch.Load(),
+		"activeMatches":  s.hub.activeCount(),
+		"matchesLast24h": matches24h,
+		"dailySpendUsd":  dailySpend,
+		"dailyBudgetUsd": s.cfg.DailyBudgetUSD,
+		"totalSpendUsd":  totalSpend,
+		"totalBudgetUsd": s.cfg.TotalBudgetUSD,
+		"houseProvider":  s.activeHouseProvider(),
+		"llmReady":       s.isActiveHouseReady(),
+		"scriptedMode":   s.scriptedMode,
+		"chainId":        s.cfg.GnoChainID,
+		"realmPath":      s.cfg.GnoRealmPath,
 	})
 }
 
@@ -815,9 +1230,6 @@ type adminSeedPayload struct {
 	Featured     bool     `json:"featured"`
 }
 
-// handleAdminSeedMatch lets the local operator pre-seed matches via scripts/seed_matches.sh
-// without tripping per-visitor hourly rate limits, while still enforcing kill switch,
-// concurrency cap, and USD budget caps. Never exposed in public UI; localhost + ADMIN_TOKEN only.
 func (s *Server) handleAdminSeedMatch(w http.ResponseWriter, r *http.Request) {
 	if !s.authorizeAdmin(w, r) {
 		return
@@ -836,14 +1248,13 @@ func (s *Server) handleAdminSeedMatch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "seatAgentIds must contain 4 agents"})
 		return
 	}
-	seen := make(map[string]bool, 4)
+	hp := s.activeHouseProvider()
 	var seats [4]string
 	for i, id := range req.SeatAgentIDs {
-		if _, ok := s.bundle.AgentByID(id); !ok || seen[id] {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid or duplicate agent id"})
+		if _, ok := s.bundle.AgentByID(id); !ok {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid agent id"})
 			return
 		}
-		seen[id] = true
 		seats[i] = id
 	}
 
@@ -851,8 +1262,8 @@ func (s *Server) handleAdminSeedMatch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"reason": "kill switch is enabled"})
 		return
 	}
-	if !s.llmReady && !s.scriptedMode {
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{"reason": "LLM API key is not configured"})
+	if !s.isActiveHouseReady() && !s.scriptedMode {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"reason": "House LLM API key is not configured"})
 		return
 	}
 	if s.hub.activeCount() >= s.cfg.MaxConcurrentMatches {
@@ -886,6 +1297,7 @@ func (s *Server) handleAdminSeedMatch(w http.ResponseWriter, r *http.Request) {
 		outcome, err := s.engine.RunMatch(matchCtx, engine.MatchRequest{
 			MatchID:        matchID,
 			Mode:           req.Mode,
+			HouseProvider:  hp,
 			SeatAgentIDs:   seats,
 			Detective:      false,
 			VisitorID:      "admin-seed",
@@ -932,7 +1344,7 @@ func (s *Server) handleStaticSPA(w http.ResponseWriter, r *http.Request) {
 		_ = f.Close()
 		if serr == nil && !stat.IsDir() {
 			if strings.HasPrefix(cleaned, "assets/") {
-				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				w.Header().Set("Cache-Control", "public, max-age=86400")
 			}
 			http.FileServer(http.FS(s.webFS)).ServeHTTP(w, r)
 			return

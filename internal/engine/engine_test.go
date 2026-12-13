@@ -98,7 +98,7 @@ func TestEngineRunMatchKnowingAndStoreReplay(t *testing.T) {
 	eng := New(bundle, mc, st, prov, 110, 2*time.Minute, nil)
 	outcome, err := eng.RunMatch(context.Background(), MatchRequest{
 		Mode:             ModeKnowing,
-		SeatAgentIDs:     [4]string{"deepseek-v41-flash", "gpt-41-nano", "llama-31-8b", "mistral-nemo"},
+		SeatAgentIDs:     [4]string{bundle.Roster[0].ID, bundle.Roster[1].ID, bundle.Roster[2].ID, bundle.Roster[3].ID},
 		ForcedScenarioID: "landmark_eiffel_tower",
 		ForcedImposter:   2,
 	}, nil)
@@ -121,4 +121,81 @@ func TestEngineRunMatchKnowingAndStoreReplay(t *testing.T) {
 	if err != nil || len(evs) != len(outcome.Events) {
 		t.Fatalf("saved event count mismatch: %d vs %d (err=%v)", len(evs), len(outcome.Events), err)
 	}
+}
+
+func TestEngineMixedHouseAndBYOKNoKeyLeakAndRandom8Personalities(t *testing.T) {
+	bundle, err := content.Load()
+	if err != nil {
+		t.Fatalf("load content: %v", err)
+	}
+	if len(bundle.Personalities) != 8 {
+		t.Fatalf("expected 8 personalities in pool, got %d", len(bundle.Personalities))
+	}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open memory store: %v", err)
+	}
+	defer st.Close()
+
+	mc := newMockChain()
+	prov := NewScriptedProvider()
+	eng := New(bundle, mc, st, prov, 110, 2*time.Minute, nil)
+
+	const secretBYOKKey = "byok-ephemeral-secret-never-emit-987654"
+	outcome, err := eng.RunMatch(context.Background(), MatchRequest{
+		Mode:          ModeChaos,
+		HouseProvider: "groq",
+		HasSeatSpecs:  true,
+		Seats: [4]SeatConfig{
+			{Source: "house", AgentID: bundle.Roster[0].ID},
+			{Source: "house", AgentID: bundle.Roster[1].ID},
+			{Source: "byok", Provider: "claude", ModelID: "claude-sonnet-5-5", ModelLabel: "Claude Sonnet 5.5", APIKey: secretBYOKKey},
+			{Source: "byok", Provider: "grok", ModelID: "grok-4.3", APIKey: secretBYOKKey},
+		},
+		ForcedImposter: 2,
+	}, nil)
+	if err != nil {
+		t.Fatalf("mixed House+BYOK RunMatch failed: %v", err)
+	}
+
+	// Verify NO event payload ever leaks the BYOK key and BYOK label includes "(BYOK)"
+	sawBYOKLabel := false
+	for _, ev := range outcome.Events {
+		s := string(ev.Payload)
+		if containsSubstr(s, secretBYOKKey) {
+			t.Fatalf("event %s leaked BYOK API key!", ev.Type)
+		}
+		if ev.Type == "seats_assigned" && containsSubstr(s, "Claude Sonnet 5.5 (BYOK)") && containsSubstr(s, "Grok 4.3 (BYOK)") {
+			sawBYOKLabel = true
+		}
+	}
+	if !sawBYOKLabel {
+		t.Fatalf("expected seats_assigned to include formatted BYOK labels")
+	}
+
+	// Verify consecutive personality deals avoid repeating the exact same 4-personality set
+	p1 := eng.dealPersonalities()
+	p2 := eng.dealPersonalities()
+	same := 0
+	for i := 0; i < 4; i++ {
+		for j := 0; j < 4; j++ {
+			if p1[i].ID == p2[j].ID {
+				same++
+			}
+		}
+	}
+	if same == 4 {
+		t.Fatalf("consecutive deals repeated identical 4-personality combination")
+	}
+}
+
+func containsSubstr(haystack, needle string) bool {
+	return len(needle) > 0 && len(haystack) >= len(needle) && func() bool {
+		for i := 0; i <= len(haystack)-len(needle); i++ {
+			if haystack[i:i+len(needle)] == needle {
+				return true
+			}
+		}
+		return false
+	}()
 }

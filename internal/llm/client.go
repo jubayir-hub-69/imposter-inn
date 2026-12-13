@@ -24,6 +24,7 @@ const (
 	defaultPromptUSDPerToken     = 0.15 / 1_000_000.0
 	defaultCompletionUSDPerToken = 0.40 / 1_000_000.0
 	maxResponseBodyBytes         = 1 << 20 // 1 MiB
+	anthropicVersionHeader       = "2023-06-01"
 )
 
 type modelPrice struct {
@@ -31,14 +32,30 @@ type modelPrice struct {
 	completionPerToken float64
 }
 
+type TestResult struct {
+	OK        bool   `json:"ok"`
+	Provider  string `json:"provider"`
+	ModelID   string `json:"modelId"`
+	LatencyMs int64  `json:"latencyMs"`
+	Message   string `json:"message,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
 type Client struct {
 	cfg        *config.Config
+	bundle     *content.Bundle
 	store      *store.Store
 	httpClient *http.Client
 	logger     *slog.Logger
 
+	houseMu       sync.RWMutex
+	houseProvider string // "groq" | "openrouter" (affects ONLY house seats)
+
 	priceMu sync.RWMutex
 	prices  map[string]modelPrice
+
+	// Test-only endpoint overrides keyed by provider ID (never exposed to users/API)
+	endpointOverrides map[string]string
 }
 
 func NewClient(cfg *config.Config, st *store.Store, logger *slog.Logger) *Client {
@@ -49,36 +66,78 @@ func NewClient(cfg *config.Config, st *store.Store, logger *slog.Logger) *Client
 	if timeout <= 0 {
 		timeout = 25 * time.Second
 	}
+	hp := strings.ToLower(strings.TrimSpace(cfg.HouseProvider))
+	if hp != "openrouter" {
+		hp = "groq"
+	}
+	b, _ := content.Load()
 	return &Client{
-		cfg:   cfg,
-		store: st,
+		cfg:           cfg,
+		bundle:        b,
+		store:         st,
+		houseProvider: hp,
 		httpClient: &http.Client{
 			Timeout: timeout + 5*time.Second,
 		},
-		logger: logger,
-		prices: make(map[string]modelPrice),
+		logger:            logger,
+		prices:            make(map[string]modelPrice),
+		endpointOverrides: make(map[string]string),
+	}
+}
+
+func (c *Client) HouseProvider() string {
+	c.houseMu.RLock()
+	defer c.houseMu.RUnlock()
+	return c.houseProvider
+}
+
+// SetHouseProvider switches ONLY the server's house-model backend ("groq" or "openrouter").
+// It never alters BYOK seat provider configurations.
+func (c *Client) SetHouseProvider(provider string) error {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	if p != "groq" && p != "openrouter" {
+		return fmt.Errorf("house provider must be 'groq' or 'openrouter'")
+	}
+	c.houseMu.Lock()
+	c.houseProvider = p
+	c.houseMu.Unlock()
+	return nil
+}
+
+func (c *Client) HouseProviderReady(provider string) bool {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "groq":
+		return strings.TrimSpace(c.cfg.GroqAPIKey) != ""
+	case "openrouter":
+		return strings.TrimSpace(c.cfg.OpenRouterAPIKey) != ""
+	default:
+		return false
 	}
 }
 
 func (c *Client) IsConfigured() bool {
-	return strings.TrimSpace(c.cfg.OpenRouterAPIKey) != ""
+	return c.HouseProviderReady(c.HouseProvider())
 }
 
-// ValidateRosterSlugs fetches GET {BaseURL}/models (no key required on OpenRouter),
+// ValidateRosterSlugs fetches GET {OpenRouterBaseURL}/models (no key required on OpenRouter),
 // populates live per-token pricing for accurate budget accounting, and returns any missing slugs.
 func (c *Client) ValidateRosterSlugs(ctx context.Context, roster []content.AgentSpec) ([]string, error) {
-	modelsURL := strings.TrimRight(c.cfg.OpenRouterBaseURL, "/") + "/models"
+	base := strings.TrimRight(c.cfg.OpenRouterBaseURL, "/")
+	if base == "" {
+		base = "https://openrouter.ai/api/v1"
+	}
+	modelsURL := base + "/models"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelsURL, nil)
 	if err != nil {
 		return nil, err
 	}
-	if c.IsConfigured() {
+	if strings.TrimSpace(c.cfg.OpenRouterAPIKey) != "" {
 		req.Header.Set("Authorization", "Bearer "+c.cfg.OpenRouterAPIKey)
 	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch models catalog: %w", c.redactErr(err))
+		return nil, fmt.Errorf("fetch models catalog: %w", c.redactErr(err, ""))
 	}
 	defer resp.Body.Close()
 
@@ -123,11 +182,76 @@ func (c *Client) ValidateRosterSlugs(ctx context.Context, roster []content.Agent
 
 	var missing []string
 	for _, a := range roster {
+		if a.Provider != "" && a.Provider != "openrouter" {
+			continue
+		}
 		if !present[a.Slug] {
 			missing = append(missing, a.Slug)
 		}
 	}
 	return missing, nil
+}
+
+// TestConnection verifies that the server can communicate with one of the 7 official BYOK providers
+// using the supplied key and model ID. Never logs or stores the API key.
+func (c *Client) TestConnection(ctx context.Context, providerID, apiKey, modelID string) TestResult {
+	pID := strings.ToLower(strings.TrimSpace(providerID))
+	key := strings.TrimSpace(apiKey)
+	model := strings.TrimSpace(modelID)
+
+	res := TestResult{
+		Provider: pID,
+		ModelID:  model,
+	}
+
+	proto, baseURL, ok := c.resolveProviderEndpoint(pID)
+	if !ok {
+		res.Error = "Unsupported provider. Choose one of the 7 supported providers."
+		return res
+	}
+	if key == "" {
+		res.Error = "API key is required."
+		return res
+	}
+	if model == "" || len(model) > 128 || strings.ContainsAny(model, " \t\r\n") {
+		res.Error = "Enter a valid model ID (no spaces, max 128 characters)."
+		return res
+	}
+
+	testCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	text, _, err := c.invokeProvider(
+		testCtx,
+		pID,
+		proto,
+		baseURL,
+		key,
+		model,
+		"You are a connection verifier. Reply with a short JSON object only.",
+		`Reply strictly with {"ok":true}`,
+		24,
+		0.0,
+		false, // Never charge BYOK test calls to house budget ledger
+		"",
+	)
+	res.LatencyMs = time.Since(start).Milliseconds()
+
+	if err != nil {
+		res.OK = false
+		res.Error = c.redactWith(err.Error(), key)
+		return res
+	}
+	if strings.TrimSpace(text) == "" {
+		res.OK = false
+		res.Error = "Provider returned an empty response."
+		return res
+	}
+
+	res.OK = true
+	res.Message = fmt.Sprintf("Connected to %s (%s) in %dms.", pID, model, res.LatencyMs)
+	return res
 }
 
 func (c *Client) Ask(ctx context.Context, view engine.SeatView, retryHint string) (engine.AskMove, error) {
@@ -205,12 +329,13 @@ type responseFormat struct {
 }
 
 type chatRequest struct {
-	Model          string          `json:"model"`
-	Messages       []chatMessage   `json:"messages"`
-	Temperature    float64         `json:"temperature"`
-	MaxTokens      int             `json:"max_tokens"`
-	ResponseFormat *responseFormat `json:"response_format,omitempty"`
-	Reasoning      *reasoningCfg   `json:"reasoning,omitempty"`
+	Model               string          `json:"model"`
+	Messages            []chatMessage   `json:"messages"`
+	Temperature         float64         `json:"temperature"`
+	MaxTokens           int             `json:"max_tokens,omitempty"`
+	MaxCompletionTokens int             `json:"max_completion_tokens,omitempty"`
+	ResponseFormat      *responseFormat `json:"response_format,omitempty"`
+	Reasoning           *reasoningCfg   `json:"reasoning,omitempty"`
 }
 
 type chatResponse struct {
@@ -229,11 +354,75 @@ type chatResponse struct {
 	} `json:"error"`
 }
 
-func (c *Client) callJSON(ctx context.Context, view engine.SeatView, userPrompt string) (string, error) {
-	if !c.IsConfigured() {
-		return "", fmt.Errorf("llm api key is not configured")
+type anthropicRequest struct {
+	Model       string        `json:"model"`
+	MaxTokens   int           `json:"max_tokens"`
+	Temperature float64       `json:"temperature"`
+	System      string        `json:"system"`
+	Messages    []chatMessage `json:"messages"`
+}
+
+type anthropicResponse struct {
+	Content []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"content"`
+	Usage *struct {
+		InputTokens  int `json:"input_tokens"`
+		OutputTokens int `json:"output_tokens"`
+	} `json:"usage"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+type usageStats struct {
+	promptTokens     int
+	completionTokens int
+	reportedCost     *float64
+}
+
+// resolveProviderEndpoint returns the strictly allowlisted protocol and base URL for the 7 providers.
+// Custom user endpoints are intentionally impossible.
+func (c *Client) resolveProviderEndpoint(providerID string) (protocol string, baseURL string, ok bool) {
+	p := strings.ToLower(strings.TrimSpace(providerID))
+	if override, exists := c.endpointOverrides[p]; exists {
+		proto := "openai"
+		if p == "claude" {
+			proto = "anthropic"
+		}
+		return proto, strings.TrimRight(override, "/"), true
 	}
 
+	switch p {
+	case "openrouter":
+		u := strings.TrimRight(c.cfg.OpenRouterBaseURL, "/")
+		if u == "" {
+			u = "https://openrouter.ai/api/v1"
+		}
+		return "openai", u, true
+	case "groq":
+		u := strings.TrimRight(c.cfg.GroqBaseURL, "/")
+		if u == "" {
+			u = "https://api.groq.com/openai/v1"
+		}
+		return "openai", u, true
+	case "grok":
+		return "openai", "https://api.x.ai/v1", true
+	case "gemini":
+		return "openai", "https://generativelanguage.googleapis.com/v1beta/openai", true
+	case "openai":
+		return "openai", "https://api.openai.com/v1", true
+	case "claude":
+		return "anthropic", "https://api.anthropic.com/v1", true
+	case "deepseek":
+		return "openai", "https://api.deepseek.com/v1", true
+	default:
+		return "", "", false
+	}
+}
+
+func (c *Client) callJSON(ctx context.Context, view engine.SeatView, userPrompt string) (string, error) {
 	seat := view.Seats[view.SeatIdx]
 	maxTok := c.cfg.LLMMaxOutputTokens
 	if maxTok <= 0 {
@@ -243,86 +432,58 @@ func (c *Client) callJSON(ctx context.Context, view engine.SeatView, userPrompt 
 		maxTok = seat.MaxTokens
 	}
 
-	reqBody := chatRequest{
-		Model: seat.ModelSlug,
-		Messages: []chatMessage{
-			{Role: "system", Content: BuildSystemPrompt(view)},
-			{Role: "user", Content: userPrompt},
-		},
-		Temperature:    c.cfg.LLMTemperature,
-		MaxTokens:      maxTok,
-		ResponseFormat: &responseFormat{Type: "json_object"},
-	}
+	var providerID, apiKey string
+	var billHouse bool
 
-	// OpenRouter supports explicit reasoning disablement; omit on non-OpenRouter OpenAI-compatible providers.
-	if strings.Contains(strings.ToLower(c.cfg.OpenRouterBaseURL), "openrouter.ai") {
-		reqBody.Reasoning = &reasoningCfg{Effort: "none", Exclude: true}
-	}
-
-	payload, err := json.Marshal(reqBody)
-	if err != nil {
-		return "", fmt.Errorf("marshal llm request: %w", err)
-	}
-
-	callTimeout := time.Duration(c.cfg.LLMTimeoutSeconds) * time.Second
-	if callTimeout <= 0 {
-		callTimeout = 25 * time.Second
-	}
-	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-
-	endpoint := strings.TrimRight(c.cfg.OpenRouterBaseURL, "/") + "/chat/completions"
-	req, err := http.NewRequestWithContext(callCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return "", fmt.Errorf("create llm request: %w", c.redactErr(err))
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.cfg.OpenRouterAPIKey)
-	if c.cfg.PublicBaseURL != "" {
-		req.Header.Set("HTTP-Referer", c.cfg.PublicBaseURL)
-	}
-	req.Header.Set("X-Title", "Imposter Inn")
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("llm request failed: %w", c.redactErr(err))
-	}
-	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
-	if err != nil {
-		return "", fmt.Errorf("read llm response: %w", c.redactErr(err))
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		snippet := c.redactString(strings.TrimSpace(string(respBytes)))
-		if len(snippet) > 180 {
-			snippet = snippet[:180]
+	if seat.Source == "byok" {
+		// BYOK seat: completely independent of house provider setting and house budget ledger.
+		providerID = strings.ToLower(strings.TrimSpace(seat.Provider))
+		apiKey = strings.TrimSpace(seat.APIKey)
+		if apiKey == "" {
+			return "", fmt.Errorf("missing BYOK API key for seat %d", view.SeatIdx)
 		}
-		return "", fmt.Errorf("llm HTTP %d (%s): %s", resp.StatusCode, seat.ModelSlug, snippet)
-	}
-
-	var parsed chatResponse
-	if err := json.Unmarshal(respBytes, &parsed); err != nil {
-		return "", fmt.Errorf("decode llm envelope: %w", err)
-	}
-	if parsed.Error != nil && parsed.Error.Message != "" {
-		return "", fmt.Errorf("llm provider error: %s", c.redactString(parsed.Error.Message))
-	}
-	if len(parsed.Choices) == 0 {
-		return "", fmt.Errorf("llm returned zero choices")
-	}
-
-	if parsed.Usage != nil {
-		cost := c.computeCost(seat.ModelSlug, parsed.Usage.PromptTokens, parsed.Usage.CompletionTokens, parsed.Usage.Cost)
-		if c.store != nil {
-			if err := c.store.RecordLLMUsage(context.Background(), view.MatchID, seat.ModelSlug, parsed.Usage.PromptTokens, parsed.Usage.CompletionTokens, cost); err != nil {
-				c.logger.Warn("failed to record llm usage", "err", err)
-			}
+		billHouse = false
+	} else {
+		// House seat: uses seat.Provider if explicitly set on the house model, else active HouseProvider().
+		providerID = strings.ToLower(strings.TrimSpace(seat.Provider))
+		if providerID == "" {
+			providerID = c.HouseProvider()
 		}
+		if providerID == "groq" {
+			apiKey = strings.TrimSpace(c.cfg.GroqAPIKey)
+		} else {
+			providerID = "openrouter"
+			apiKey = strings.TrimSpace(c.cfg.OpenRouterAPIKey)
+		}
+		if apiKey == "" {
+			return "", fmt.Errorf("house %s API key is not configured", providerID)
+		}
+		billHouse = true
 	}
 
-	contentText := strings.TrimSpace(parsed.Choices[0].Message.Content)
+	proto, baseURL, ok := c.resolveProviderEndpoint(providerID)
+	if !ok {
+		return "", fmt.Errorf("unsupported provider %q", providerID)
+	}
+
+	contentText, _, err := c.invokeProvider(
+		ctx,
+		providerID,
+		proto,
+		baseURL,
+		apiKey,
+		seat.ModelSlug,
+		BuildSystemPrompt(view),
+		userPrompt,
+		maxTok,
+		c.cfg.LLMTemperature,
+		billHouse,
+		view.MatchID,
+	)
+	if err != nil {
+		return "", err
+	}
+
 	extracted, err := extractJSONObject(contentText)
 	if err != nil {
 		return "", err
@@ -330,9 +491,214 @@ func (c *Client) callJSON(ctx context.Context, view engine.SeatView, userPrompt 
 	return extracted, nil
 }
 
-func (c *Client) computeCost(slug string, promptTok, compTok int, reported *float64) float64 {
+func (c *Client) invokeProvider(
+	ctx context.Context,
+	providerID, protocol, baseURL, apiKey, modelSlug, systemPrompt, userPrompt string,
+	maxTok int,
+	temp float64,
+	billHouse bool,
+	matchID string,
+) (string, usageStats, error) {
+	callTimeout := time.Duration(c.cfg.LLMTimeoutSeconds) * time.Second
+	if callTimeout <= 0 {
+		callTimeout = 25 * time.Second
+	}
+	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+
+	var text string
+	var usage usageStats
+	var err error
+
+	if protocol == "anthropic" {
+		text, usage, err = c.callAnthropic(callCtx, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, maxTok, temp)
+	} else {
+		text, usage, err = c.callOpenAICompat(callCtx, providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, maxTok, temp, false)
+		// Some newer OpenAI / reasoning models require max_completion_tokens instead of max_tokens.
+		if err != nil && strings.Contains(strings.ToLower(err.Error()), "max_completion_tokens") {
+			text, usage, err = c.callOpenAICompat(callCtx, providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, maxTok, temp, true)
+		}
+	}
+	if err != nil {
+		return "", usageStats{}, c.redactErr(err, apiKey)
+	}
+
+	if billHouse && c.store != nil && (usage.promptTokens > 0 || usage.completionTokens > 0) {
+		cost := c.computeCost(providerID, modelSlug, usage.promptTokens, usage.completionTokens, usage.reportedCost)
+		if recErr := c.store.RecordLLMUsage(context.Background(), matchID, modelSlug, usage.promptTokens, usage.completionTokens, cost); recErr != nil {
+			c.logger.Warn("failed to record llm usage", "err", recErr)
+		}
+	}
+
+	return text, usage, nil
+}
+
+func (c *Client) callOpenAICompat(
+	ctx context.Context,
+	providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt string,
+	maxTok int,
+	temp float64,
+	useMaxCompletionTokens bool,
+) (string, usageStats, error) {
+	reqBody := chatRequest{
+		Model: modelSlug,
+		Messages: []chatMessage{
+			{Role: "system", Content: systemPrompt},
+			{Role: "user", Content: userPrompt},
+		},
+		Temperature:    temp,
+		ResponseFormat: &responseFormat{Type: "json_object"},
+	}
+	if useMaxCompletionTokens {
+		reqBody.MaxCompletionTokens = maxTok
+	} else {
+		reqBody.MaxTokens = maxTok
+	}
+
+	if providerID == "openrouter" {
+		reqBody.Reasoning = &reasoningCfg{Effort: "none", Exclude: true}
+	}
+
+	payload, err := json.Marshal(reqBody)
+	if err != nil {
+		return "", usageStats{}, fmt.Errorf("marshal llm request: %w", err)
+	}
+
+	endpoint := strings.TrimRight(baseURL, "/") + "/chat/completions"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return "", usageStats{}, fmt.Errorf("create llm request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	if providerID == "openrouter" {
+		if c.cfg.PublicBaseURL != "" {
+			req.Header.Set("HTTP-Referer", c.cfg.PublicBaseURL)
+		}
+		req.Header.Set("X-Title", "Imposter Inn")
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return "", usageStats{}, fmt.Errorf("llm request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+	if err != nil {
+		return "", usageStats{}, fmt.Errorf("read llm response: %w", err)
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		snippet := c.redactWith(strings.TrimSpace(string(respBytes)), apiKey)
+		if len(snippet) > 200 {
+			snippet = snippet[:200]
+		}
+		return "", usageStats{}, fmt.Errorf("llm HTTP %d (%s/%s): %s", resp.StatusCode, providerID, modelSlug, snippet)
+	}
+
+	var parsed chatResponse
+	if err := json.Unmarshal(respBytes, &parsed); err != nil {
+		return "", usageStats{}, fmt.Errorf("decode llm envelope: %w", err)
+	}
+	if parsed.Error != nil && parsed.Error.Message != "" {
+		return "", usageStats{}, fmt.Errorf("llm provider error: %s", c.redactWith(parsed.Error.Message, apiKey))
+	}
+	if len(parsed.Choices) == 0 {
+		return "", usageStats{}, fmt.Errorf("llm returned zero choices")
+	}
+
+	var u usageStats
+	if parsed.Usage != nil {
+		u.promptTokens = parsed.Usage.PromptTokens
+		u.completionTokens = parsed.Usage.CompletionTokens
+		u.reportedCost = parsed.Usage.Cost
+	}
+	return strings.TrimSpace(parsed.Choices[0].Message.Content), u, nil
+}
+
+func (c *Client) callAnthropic(
+	ctx context.Context,
+	baseURL, apiKey, modelSlug, systemPrompt, userPrompt string,
+	maxTok int,
+	temp float64,
+) (string, usageStats, error) {
+	reqBody := anthropicRequest{
+		Model:       modelSlug,
+		MaxTokens:   maxTok,
+		Temperature: temp,
+		System:      systemPrompt,
+		Messages: []chatMessage{
+			{Role: "user", Content: userPrompt},
+		},
+	}
+
+	payload, err := json.Marshal(reqBody)
+	if err != nil {
+		return "", usageStats{}, fmt.Errorf("marshal anthropic request: %w", err)
+	}
+
+	endpoint := strings.TrimRight(baseURL, "/") + "/messages"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return "", usageStats{}, fmt.Errorf("create anthropic request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-api-key", apiKey)
+	req.Header.Set("anthropic-version", anthropicVersionHeader)
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return "", usageStats{}, fmt.Errorf("anthropic request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+	if err != nil {
+		return "", usageStats{}, fmt.Errorf("read anthropic response: %w", err)
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		snippet := c.redactWith(strings.TrimSpace(string(respBytes)), apiKey)
+		if len(snippet) > 200 {
+			snippet = snippet[:200]
+		}
+		return "", usageStats{}, fmt.Errorf("claude HTTP %d (%s): %s", resp.StatusCode, modelSlug, snippet)
+	}
+
+	var parsed anthropicResponse
+	if err := json.Unmarshal(respBytes, &parsed); err != nil {
+		return "", usageStats{}, fmt.Errorf("decode anthropic envelope: %w", err)
+	}
+	if parsed.Error != nil && parsed.Error.Message != "" {
+		return "", usageStats{}, fmt.Errorf("claude provider error: %s", c.redactWith(parsed.Error.Message, apiKey))
+	}
+
+	var parts []string
+	for _, block := range parsed.Content {
+		if block.Type == "text" && strings.TrimSpace(block.Text) != "" {
+			parts = append(parts, block.Text)
+		}
+	}
+	if len(parts) == 0 {
+		return "", usageStats{}, fmt.Errorf("claude returned empty content")
+	}
+
+	var u usageStats
+	if parsed.Usage != nil {
+		u.promptTokens = parsed.Usage.InputTokens
+		u.completionTokens = parsed.Usage.OutputTokens
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n")), u, nil
+}
+
+func (c *Client) computeCost(providerID, slug string, promptTok, compTok int, reported *float64) float64 {
 	if reported != nil && *reported >= 0 {
 		return *reported
+	}
+	if providerID == "groq" {
+		// Groq house models initially run on free tier; record nominal $0 unless reported.
+		return 0
 	}
 	c.priceMu.RLock()
 	p, ok := c.prices[slug]
@@ -343,19 +709,21 @@ func (c *Client) computeCost(slug string, promptTok, compTok int, reported *floa
 	return float64(promptTok)*defaultPromptUSDPerToken + float64(compTok)*defaultCompletionUSDPerToken
 }
 
-func (c *Client) redactString(s string) string {
-	key := strings.TrimSpace(c.cfg.OpenRouterAPIKey)
-	if key != "" {
-		s = strings.ReplaceAll(s, key, "[REDACTED]")
+func (c *Client) redactWith(s string, extraKey string) string {
+	for _, k := range []string{extraKey, c.cfg.GroqAPIKey, c.cfg.OpenRouterAPIKey} {
+		k = strings.TrimSpace(k)
+		if k != "" {
+			s = strings.ReplaceAll(s, k, "[REDACTED]")
+		}
 	}
 	return s
 }
 
-func (c *Client) redactErr(err error) error {
+func (c *Client) redactErr(err error, extraKey string) error {
 	if err == nil {
 		return nil
 	}
-	return fmt.Errorf("%s", c.redactString(err.Error()))
+	return fmt.Errorf("%s", c.redactWith(err.Error(), extraKey))
 }
 
 // extractJSONObject cleanly extracts the outermost {...} JSON object, tolerating accidental markdown fences.

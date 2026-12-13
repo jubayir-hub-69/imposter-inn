@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChainBadgeIcon, SoundToggleIcon } from './art/PixelIcons';
 import { TavernScene } from './TavernScene';
 import { RevealOverlay } from './RevealOverlay';
+import { DEFAULT_NARRATOR_LINES } from '../data/content';
 import { reduceMatchEvents } from '../engine/matchReducer';
 import { abortLiveMatch, subscribeMatchSSE } from '../engine/api';
 import { tavernAudio } from '../engine/sound';
@@ -11,6 +12,7 @@ interface MatchScreenProps {
   title: string;
   allEvents: MatchEvent[];
   liveMatchId?: string;
+  narratorCatalog?: Record<string, string[]>;
   realmUrl: string;
   explorerBaseUrl: string;
   chainId: string;
@@ -27,6 +29,7 @@ export function MatchScreen({
   title,
   allEvents,
   liveMatchId,
+  narratorCatalog = DEFAULT_NARRATOR_LINES,
   realmUrl,
   explorerBaseUrl,
   chainId,
@@ -50,6 +53,7 @@ export function MatchScreen({
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [bannerFlashKey, setBannerFlashKey] = useState(0);
   const prevPhaseRef = useRef('');
+  const prevLastSeqRef = useRef(0);
   const settledNotifiedRef = useRef(false);
   const onSettledRef = useRef(onMatchSettled);
   onSettledRef.current = onMatchSettled;
@@ -57,7 +61,6 @@ export function MatchScreen({
   const isLiveStream = Boolean(liveMatchId) && !replayingLive;
   const sourceEvents = liveMatchId ? liveEvents : allEvents;
 
-  // Live SSE subscription when liveMatchId is provided (depends ONLY on liveMatchId to prevent reconnect resets)
   useEffect(() => {
     if (!liveMatchId) return;
     setLiveEvents([]);
@@ -66,6 +69,7 @@ export function MatchScreen({
     setAborting(false);
     settledNotifiedRef.current = false;
     prevPhaseRef.current = '';
+    prevLastSeqRef.current = 0;
 
     const unsubscribe = subscribeMatchSSE(liveMatchId, {
       onEvent: (ev) => {
@@ -88,16 +92,15 @@ export function MatchScreen({
     return unsubscribe;
   }, [liveMatchId]);
 
-  // Reset replay cursor cleanly when loading a fixture/replay
   useEffect(() => {
     if (isLiveStream) return;
     setVisibleCount(Math.min(sourceEvents.length, 3));
     setPaused(false);
     setDetective(detectiveInitial);
     prevPhaseRef.current = '';
+    prevLastSeqRef.current = 0;
   }, [allEvents, detectiveInitial, isLiveStream, replayingLive]);
 
-  // Timed event playback for mock & saved replays (identical reducer path!)
   useEffect(() => {
     if (isLiveStream || paused || visibleCount >= sourceEvents.length) return;
     const prev = sourceEvents[visibleCount - 1];
@@ -118,11 +121,11 @@ export function MatchScreen({
   );
 
   const view = useMemo(
-    () => reduceMatchEvents(visibleEvents, detective),
-    [visibleEvents, detective],
+    () => reduceMatchEvents(visibleEvents, detective, narratorCatalog),
+    [visibleEvents, detective, narratorCatalog],
   );
 
-  // Trigger bell & lantern pulse on phase transitions, tick sound on suspicion polls
+  // Trigger CC0 Kenney audio cues on phase changes, card deals, question scrolls, and polls
   useEffect(() => {
     const key = `${view.phase}-${view.round}`;
     if (prevPhaseRef.current && prevPhaseRef.current !== key) {
@@ -135,6 +138,18 @@ export function MatchScreen({
     }
     prevPhaseRef.current = key;
   }, [view.phase, view.round]);
+
+  useEffect(() => {
+    if (view.lastEventSeq <= prevLastSeqRef.current) return;
+    prevLastSeqRef.current = view.lastEventSeq;
+    if (view.lastEventType === 'personality_dealt') {
+      tavernAudio.playCardDeal();
+    } else if (view.lastEventType === 'question_asked') {
+      tavernAudio.playScroll();
+    } else if (view.lastEventType === 'suspicion_poll') {
+      tavernAudio.playTick();
+    }
+  }, [view.lastEventSeq, view.lastEventType]);
 
   const filteredTranscript = useMemo(() => {
     return view.transcript.filter((item) => {
@@ -256,7 +271,6 @@ export function MatchScreen({
             </button>
           )}
 
-          {/* Detective Spoiler Toggle (read-only indicator during live detective stream) */}
           <button
             type="button"
             className={`btn-tavern-small ${detective ? 'btn-detective-on' : ''}`}
@@ -295,7 +309,7 @@ export function MatchScreen({
         </div>
       </header>
 
-      {/* Main Split: Wide Table Scene + Transcript Drawer */}
+      {/* Main Split: Wide Animated Tavern Scene + Clean Transcript Drawer */}
       <div className="match-layout">
         <section className="match-stage-col" aria-label="Tavern Table Scene">
           <TavernScene
@@ -306,15 +320,13 @@ export function MatchScreen({
             bannerFlashKey={bannerFlashKey}
           />
 
-          {/* Waiting overlay while initial CreateTable confirms on chain */}
           {isLiveStream && view.seats.length === 0 && !view.abortedReason && (
             <div className="live-connecting-banner" role="status">
               <strong>Dealing on {chainId}...</strong>
-              <span>Locking SHA-256 commitment and opening table on Gno.land.</span>
+              <span>Shuffling 4 random personalities and locking SHA-256 commitment on Gno.land.</span>
             </div>
           )}
 
-          {/* Aborted notice */}
           {view.abortedReason && (
             <div className="live-aborted-banner" role="alert">
               <strong>Table closed early:</strong> {view.abortedReason}
@@ -326,7 +338,6 @@ export function MatchScreen({
             </div>
           )}
 
-          {/* Dramatic 8-12s Reveal Overlay once reveal + settled arrive */}
           {view.reveal && view.settled && (
             <RevealOverlay
               view={view}

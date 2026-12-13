@@ -1,7 +1,7 @@
 {
   "id": "mock-chaos-002",
   "title": "The Broth Mutiny (Tie!)",
-  "subtitle": "Chaos Mode - Captain Nemo swears it is Ramen and survives on a 2-2 tie",
+  "subtitle": "Chaos Mode - Pirate Captain (Grok 4.3 BYOK) swears it is Ramen and survives on a 2-2 tie",
   "mode": "chaos",
   "featured": true,
   "events": [
@@ -13,7 +13,7 @@
         "matchId": "mock-chaos-002",
         "mode": "chaos",
         "detective": false,
-        "realmPath": "gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn/v0",
+        "realmPath": "gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn",
         "chainId": "onyx-1",
         "tableId": 3
       }
@@ -36,38 +36,50 @@
         "seats": [
           {
             "idx": 0,
-            "agentId": "qwen-37-flash",
-            "label": "Qwen 3.7 Flash",
-            "nickname": "Master Qwen",
-            "mascot": "sleepy_mage",
+            "agentId": "groq-qwen-38-27b",
+            "label": "Qwen 3.8 27B",
+            "nickname": "Sleepy Wizard",
+            "mascot": "sleepy_wizard",
+            "avatar": "/assets/characters/sleepy_wizard.webp",
+            "personalityId": "sleepy_wizard",
             "source": "house",
+            "provider": "groq",
             "tier": "strong"
           },
           {
             "idx": 1,
-            "agentId": "mistral-nemo",
-            "label": "Mistral Nemo",
-            "nickname": "Captain Nemo",
-            "mascot": "pirate_fox",
-            "source": "house",
-            "tier": "contrast"
+            "agentId": "byok-grok-4-3",
+            "label": "Grok 4.3 (BYOK)",
+            "nickname": "Pirate Captain",
+            "mascot": "pirate_captain",
+            "avatar": "/assets/characters/pirate_captain.webp",
+            "personalityId": "pirate_captain",
+            "source": "byok",
+            "provider": "grok",
+            "tier": "byok"
           },
           {
             "idx": 2,
-            "agentId": "llama-31-8b",
-            "label": "Llama 3.1 8B",
-            "nickname": "Old Gearhart",
-            "mascot": "bearded_dwarf",
+            "agentId": "groq-gpt-oss-20b",
+            "label": "GPT-OSS 20B",
+            "nickname": "Conspiracy Theorist",
+            "mascot": "conspiracy_theorist",
+            "avatar": "/assets/characters/conspiracy_theorist.webp",
+            "personalityId": "conspiracy_theorist",
             "source": "house",
+            "provider": "groq",
             "tier": "contrast"
           },
           {
             "idx": 3,
-            "agentId": "gemma-3-12b",
-            "label": "Gemma 3 12B",
-            "nickname": "Jolly Gemma",
-            "mascot": "hooded_bard",
+            "agentId": "groq-llama-31-8b",
+            "label": "Llama 3.1 8B Instant",
+            "nickname": "Chaotic Joker",
+            "mascot": "chaotic_joker",
+            "avatar": "/assets/characters/chaotic_joker.webp",
+            "personalityId": "chaotic_joker",
             "source": "house",
+            "provider": "groq",
             "tier": "contrast"
           }
         ]
@@ -81,7 +93,9 @@
         "seat": 0,
         "personalityId": "sleepy_wizard",
         "name": "Sleepy Wizard",
-        "text": "Ramble mystically and hide sharp clues in riddles."
+        "text": "You ramble mystically and hide sharp observations inside riddles.",
+        "avatar": "/assets/characters/sleepy_wizard.webp",
+        "accentColor": "#5a8ce8"
       }
     },
     {
@@ -92,7 +106,9 @@
         "seat": 1,
         "personalityId": "pirate_captain",
         "name": "Pirate Captain",
-        "text": "Speak like a corsair and treat the table as your crew."
+        "text": "You talk like a pirate captain and treat the table as your crew.",
+        "avatar": "/assets/characters/pirate_captain.webp",
+        "accentColor": "#e68a2e"
       }
     },
     {
@@ -101,9 +117,11 @@
       "type": "personality_dealt",
       "payload": {
         "seat": 2,
-        "personalityId": "contrarian",
-        "name": "Contrarian",
-        "text": "Disagree with the crowd theory on principle."
+        "personalityId": "conspiracy_theorist",
+        "name": "Conspiracy Theorist",
+        "text": "You connect unrelated details into elaborate theories, but stay inside the game.",
+        "avatar": "/assets/characters/conspiracy_theorist.webp",
+        "accentColor": "#b97be8"
       }
     },
     {
@@ -114,7 +132,9 @@
         "seat": 3,
         "personalityId": "chaotic_joker",
         "name": "Chaotic Joker",
-        "text": "Use playful humor to probe while still playing to win."
+        "text": "You joke constantly, using humor to deflect or probe, but you still play to win.",
+        "avatar": "/assets/characters/chaotic_joker.webp",
+        "accentColor": "#e8c547"
       }
     },
     {
@@ -183,7 +203,7 @@
       "type": "thought",
       "payload": {
         "seat": 1,
-        "text": "Let us check Old Gearhart on utensils."
+        "text": "Let us check Conspiracy Theorist on utensils."
       }
     },
     {
@@ -203,7 +223,7 @@
       "type": "thought",
       "payload": {
         "seat": 2,
-        "text": "Chopsticks for rolls, obviously, though why did Nemo say piping hot?"
+        "text": "Chopsticks for rolls, obviously, though why did Pirate Captain say piping hot?"
       }
     },
     {
@@ -223,7 +243,7 @@
       "type": "thought",
       "payload": {
         "seat": 2,
-        "text": "Nemo said steaming bowl, yet maybe Qwen misled him. Ask Gemma."
+        "text": "Pirate Captain said steaming bowl, yet maybe Sleepy Wizard misled him. Ask Chaotic Joker."
       }
     },
     {
@@ -233,7 +253,7 @@
       "payload": {
         "seat": 2,
         "to": 3,
-        "text": "Gemma, do you dunk this in salty dark sauce before taking a bite?",
+        "text": "Chaotic Joker, do you dunk this in salty dark sauce before taking a bite?",
         "round": 1
       }
     },
@@ -263,7 +283,7 @@
       "type": "thought",
       "payload": {
         "seat": 3,
-        "text": "Wait, Nemo said bowl and steam while Gemma said rice. Check Qwen."
+        "text": "Wait, Pirate Captain said bowl and steam while Chaotic Joker said rice. Check Sleepy Wizard."
       }
     },
     {
@@ -273,7 +293,7 @@
       "payload": {
         "seat": 3,
         "to": 0,
-        "text": "Master Qwen, is this dish best served chilled or blazing hot?",
+        "text": "Sleepy Wizard, is this dish best served chilled or blazing hot?",
         "round": 1
       }
     },
@@ -283,7 +303,7 @@
       "type": "thought",
       "payload": {
         "seat": 0,
-        "text": "Room temperature rice, cool slices of fish... Nemo sounded suspicious."
+        "text": "Room temperature rice, cool slices of fish... Pirate Captain sounded suspicious."
       }
     },
     {
@@ -312,7 +332,7 @@
       "type": "thought",
       "payload": {
         "seat": 0,
-        "text": "Check if Gearhart agrees with cool vinegar rice."
+        "text": "Check if Conspiracy Theorist agrees with cool vinegar rice."
       }
     },
     {
@@ -322,7 +342,7 @@
       "payload": {
         "seat": 0,
         "to": 2,
-        "text": "Gearhart, does dark dried seaweed often wrap around the edge?",
+        "text": "Conspiracy Theorist, does dark dried seaweed often wrap around the edge?",
         "round": 2
       }
     },
@@ -332,7 +352,7 @@
       "type": "thought",
       "payload": {
         "seat": 2,
-        "text": "Everyone agrees with Qwen too fast, so I will sound grumpy."
+        "text": "Everyone agrees with Sleepy Wizard too fast, so I will sound grumpy."
       }
     },
     {
@@ -362,7 +382,7 @@
       "payload": {
         "seat": 1,
         "to": 3,
-        "text": "Gemma, what sits right on top when the chef slides it across the counter?",
+        "text": "Chaotic Joker, what sits right on top when the chef slides it across the counter?",
         "round": 2
       }
     },
@@ -392,7 +412,7 @@
       "type": "thought",
       "payload": {
         "seat": 2,
-        "text": "Hold on, let us test Nemo on that steaming bowl claim."
+        "text": "Hold on, let us test Pirate Captain on that steaming bowl claim."
       }
     },
     {
@@ -402,7 +422,7 @@
       "payload": {
         "seat": 2,
         "to": 1,
-        "text": "Nemo, are you eating this with a ceramic spoon alongside your chopsticks?",
+        "text": "Pirate Captain, are you eating this with a ceramic spoon alongside your chopsticks?",
         "round": 2
       }
     },
@@ -432,7 +452,7 @@
       "type": "thought",
       "payload": {
         "seat": 3,
-        "text": "BROTH?! Nobody puts broth on Sushi! Check Qwen!"
+        "text": "BROTH?! Nobody puts broth on Sushi! Check Sleepy Wizard!"
       }
     },
     {
@@ -442,7 +462,7 @@
       "payload": {
         "seat": 3,
         "to": 0,
-        "text": "Master Qwen, have you ever ordered ours with a ladle of broth?",
+        "text": "Sleepy Wizard, have you ever ordered ours with a ladle of broth?",
         "round": 2
       }
     },
@@ -481,7 +501,7 @@
       "type": "thought",
       "payload": {
         "seat": 0,
-        "text": "Test Nemo on noodles vs rice."
+        "text": "Test Pirate Captain on noodles vs rice."
       }
     },
     {
@@ -521,7 +541,7 @@
       "type": "thought",
       "payload": {
         "seat": 1,
-        "text": "Wait... Qwen keeps talking about cold raw slices and vinegar! Is QWEN the odd one?!"
+        "text": "Wait... Sleepy Wizard keeps talking about cold raw slices and vinegar! Is QWEN the odd one?!"
       }
     },
     {
@@ -561,7 +581,7 @@
       "type": "thought",
       "payload": {
         "seat": 2,
-        "text": "Everyone is piling onto Nemo, which makes me suspicious of Qwen's smooth riddles!"
+        "text": "Everyone is piling onto Pirate Captain, which makes me suspicious of Sleepy Wizard's smooth riddles!"
       }
     },
     {
@@ -571,7 +591,7 @@
       "payload": {
         "seat": 2,
         "to": 0,
-        "text": "Qwen, you steered the very first question toward steam to bait Nemo, didn't you?",
+        "text": "Sleepy Wizard, you steered the very first question toward steam to bait Pirate Captain, didn't you?",
         "round": 3
       }
     },
@@ -581,7 +601,7 @@
       "type": "thought",
       "payload": {
         "seat": 0,
-        "text": "Gearhart is being contrarian again, do not let him split the vote!"
+        "text": "Conspiracy Theorist is being contrarian again, do not let him split the vote!"
       }
     },
     {
@@ -601,7 +621,7 @@
       "type": "thought",
       "payload": {
         "seat": 3,
-        "text": "Gearhart, do not throw the match!"
+        "text": "Conspiracy Theorist, do not throw the match!"
       }
     },
     {
@@ -611,7 +631,7 @@
       "payload": {
         "seat": 3,
         "to": 2,
-        "text": "Gearhart, seriously, who slurps long tangled noodles off a wooden serving board?",
+        "text": "Conspiracy Theorist, seriously, who slurps long tangled noodles off a wooden serving board?",
         "round": 3
       }
     },
@@ -621,7 +641,7 @@
       "type": "thought",
       "payload": {
         "seat": 2,
-        "text": "Almost slipped there, Gemma! Still, Qwen looks way too smug."
+        "text": "Almost slipped there, Chaotic Joker! Still, Sleepy Wizard looks way too smug."
       }
     },
     {
@@ -631,7 +651,7 @@
       "payload": {
         "seat": 2,
         "to": 3,
-        "text": "Some shops serve hot sides! I think Qwen is playing puppet master here.",
+        "text": "Some shops serve hot sides! I think Sleepy Wizard is playing puppet master here.",
         "round": 3
       }
     },
@@ -650,7 +670,7 @@
       "type": "thought",
       "payload": {
         "seat": 0,
-        "text": "Check Gemma on the classic green condiment."
+        "text": "Check Chaotic Joker on the classic green condiment."
       }
     },
     {
@@ -660,7 +680,7 @@
       "payload": {
         "seat": 0,
         "to": 3,
-        "text": "Jolly Gemma, does a tiny pea-sized sting of green root sit beside each piece?",
+        "text": "Chaotic Joker, does a tiny pea-sized sting of green root sit beside each piece?",
         "round": 4
       }
     },
@@ -690,7 +710,7 @@
       "type": "thought",
       "payload": {
         "seat": 1,
-        "text": "Check Gearhart on soft-boiled eggs!"
+        "text": "Check Conspiracy Theorist on soft-boiled eggs!"
       }
     },
     {
@@ -700,7 +720,7 @@
       "payload": {
         "seat": 1,
         "to": 2,
-        "text": "Gearhart, do you split a marinated egg right in the middle before diving in?",
+        "text": "Conspiracy Theorist, do you split a marinated egg right in the middle before diving in?",
         "round": 4
       }
     },
@@ -710,7 +730,7 @@
       "type": "thought",
       "payload": {
         "seat": 2,
-        "text": "Wait... marinated egg?! Why is Nemo putting eggs in it, yet maybe he means a side dish."
+        "text": "Wait... marinated egg?! Why is Pirate Captain putting eggs in it, yet maybe he means a side dish."
       }
     },
     {
@@ -730,7 +750,7 @@
       "type": "thought",
       "payload": {
         "seat": 2,
-        "text": "Double check Nemo's bowl claim."
+        "text": "Double check Pirate Captain's bowl claim."
       }
     },
     {
@@ -740,7 +760,7 @@
       "payload": {
         "seat": 2,
         "to": 1,
-        "text": "Nemo, if you tipped your plate sideways, would dinner flood the whole table?",
+        "text": "Pirate Captain, if you tipped your plate sideways, would dinner flood the whole table?",
         "round": 4
       }
     },
@@ -770,7 +790,7 @@
       "type": "thought",
       "payload": {
         "seat": 3,
-        "text": "Confirm Qwen saw that tidal wave slip!"
+        "text": "Confirm Sleepy Wizard saw that tidal wave slip!"
       }
     },
     {
@@ -780,7 +800,7 @@
       "payload": {
         "seat": 3,
         "to": 0,
-        "text": "Master Qwen, does our dinner ever threaten to flood the tavern boots?",
+        "text": "Sleepy Wizard, does our dinner ever threaten to flood the tavern boots?",
         "round": 4
       }
     },
@@ -819,7 +839,7 @@
       "type": "thought",
       "payload": {
         "seat": 0,
-        "text": "Final nudge to Old Gearhart."
+        "text": "Final nudge to Conspiracy Theorist."
       }
     },
     {
@@ -829,7 +849,7 @@
       "payload": {
         "seat": 0,
         "to": 2,
-        "text": "Gearhart, dry bite-sized platter versus flooding broth\u2014still defending the pirate?",
+        "text": "Conspiracy Theorist, dry bite-sized platter versus flooding broth—still defending the pirate?",
         "round": 5
       }
     },
@@ -859,7 +879,7 @@
       "type": "thought",
       "payload": {
         "seat": 1,
-        "text": "Probe Gemma one last time."
+        "text": "Probe Chaotic Joker one last time."
       }
     },
     {
@@ -869,7 +889,7 @@
       "payload": {
         "seat": 1,
         "to": 3,
-        "text": "Gemma, be honest with the captain: do you add green onions and chashu slices?",
+        "text": "Chaotic Joker, be honest with the captain: do you add green onions and chashu slices?",
         "round": 5
       }
     },
@@ -879,7 +899,7 @@
       "type": "thought",
       "payload": {
         "seat": 3,
-        "text": "Chashu?! Oh this fox definitely got a noodle card!"
+        "text": "Chashu?! Oh this pirate definitely got a noodle card!"
       }
     },
     {
@@ -899,7 +919,7 @@
       "type": "thought",
       "payload": {
         "seat": 2,
-        "text": "Test Qwen's nerve."
+        "text": "Test Sleepy Wizard's nerve."
       }
     },
     {
@@ -909,7 +929,7 @@
       "payload": {
         "seat": 2,
         "to": 0,
-        "text": "Qwen, why did you ask about steam on turn one if you knew it was cold?",
+        "text": "Sleepy Wizard, why did you ask about steam on turn one if you knew it was cold?",
         "round": 5
       }
     },
@@ -939,7 +959,7 @@
       "type": "thought",
       "payload": {
         "seat": 3,
-        "text": "One final tease for Captain Nemo."
+        "text": "One final tease for Pirate Captain."
       }
     },
     {
@@ -997,7 +1017,7 @@
       "type": "message_posted",
       "payload": {
         "seat": 0,
-        "text": "Captain Nemo described steaming golden broth and tangled noodles. Clearly the odd card.",
+        "text": "Pirate Captain described steaming golden broth and tangled noodles. Clearly the odd card.",
         "round": 1
       }
     },
@@ -1007,7 +1027,7 @@
       "type": "thought",
       "payload": {
         "seat": 1,
-        "text": "Qwen is gaslighting my whole crew! Defend the broth!"
+        "text": "Sleepy Wizard is gaslighting my whole crew! Defend the broth!"
       }
     },
     {
@@ -1016,7 +1036,7 @@
       "type": "message_posted",
       "payload": {
         "seat": 1,
-        "text": "Belay that! Master Qwen claims our feast is cold raw bites. He is the stowaway!",
+        "text": "Belay that! Sleepy Wizard claims our feast is cold raw bites. He is the stowaway!",
         "round": 1
       }
     },
@@ -1035,7 +1055,7 @@
       "type": "message_posted",
       "payload": {
         "seat": 2,
-        "text": "Too tidy! Qwen baited Nemo in turn one and then acted shocked. I suspect Master Qwen.",
+        "text": "Too tidy! Sleepy Wizard baited Pirate Captain in turn one and then acted shocked. I suspect Sleepy Wizard.",
         "round": 1
       }
     },
@@ -1045,7 +1065,7 @@
       "type": "thought",
       "payload": {
         "seat": 3,
-        "text": "Wait, Gearhart is actually siding with the noodle pirate?!"
+        "text": "Wait, Conspiracy Theorist is actually siding with the noodle pirate?!"
       }
     },
     {
@@ -1054,7 +1074,7 @@
       "type": "message_posted",
       "payload": {
         "seat": 3,
-        "text": "Gearhart, wake up! You literally said chopsticks and by hand earlier\u2014you cannot eat broth by hand!",
+        "text": "Conspiracy Theorist, wake up! You literally said chopsticks and by hand earlier—you cannot eat broth by hand!",
         "round": 1
       }
     },
@@ -1112,7 +1132,7 @@
       "type": "thought",
       "payload": {
         "seat": 1,
-        "text": "Gearhart sees the truth! Press the case against Qwen!"
+        "text": "Conspiracy Theorist sees the truth! Press the case against Sleepy Wizard!"
       }
     },
     {
@@ -1121,7 +1141,7 @@
       "type": "message_posted",
       "payload": {
         "seat": 1,
-        "text": "Even Old Gearhart sees Qwen twisting riddles! Vote the sleepy wizard overboard!",
+        "text": "Even Conspiracy Theorist sees Sleepy Wizard twisting riddles! Vote the sleepy wizard overboard!",
         "round": 2
       }
     },
@@ -1140,7 +1160,7 @@
       "type": "message_posted",
       "payload": {
         "seat": 2,
-        "text": "Everyone agreeing with Qwen feels rigged. I am sticking with Seat 0 as the odd agent.",
+        "text": "Everyone agreeing with Sleepy Wizard feels rigged. I am sticking with Seat 0 as the odd agent.",
         "round": 2
       }
     },
@@ -1159,7 +1179,7 @@
       "type": "message_posted",
       "payload": {
         "seat": 3,
-        "text": "If Gearhart votes Qwen and Nemo votes Qwen, we deadlock 2 to 2 and lose! Vote Nemo!",
+        "text": "If Conspiracy Theorist votes Sleepy Wizard and Pirate Captain votes Sleepy Wizard, we deadlock 2 to 2 and lose! Vote Pirate Captain!",
         "round": 2
       }
     },
@@ -1169,7 +1189,7 @@
       "type": "thought",
       "payload": {
         "seat": 0,
-        "text": "Plead calmly with Gearhart."
+        "text": "Plead calmly with Conspiracy Theorist."
       }
     },
     {
@@ -1178,7 +1198,7 @@
       "type": "message_posted",
       "payload": {
         "seat": 0,
-        "text": "Pause and compare rice versus noodles, Gearhart. Nemo does not share our dish.",
+        "text": "Pause and compare rice versus noodles, Conspiracy Theorist. Pirate Captain does not share our dish.",
         "round": 2
       }
     },
@@ -1245,7 +1265,7 @@
       "type": "message_posted",
       "payload": {
         "seat": 2,
-        "text": "I trust my beard over loud crowds. My vote stays locked on Master Qwen.",
+        "text": "I trust my corkboard over loud crowds. My vote stays locked on Sleepy Wizard.",
         "round": 3
       }
     },
@@ -1274,7 +1294,7 @@
       "type": "thought",
       "payload": {
         "seat": 0,
-        "text": "Locking my vote on Captain Nemo."
+        "text": "Locking my vote on Pirate Captain."
       }
     },
     {
@@ -1293,7 +1313,7 @@
       "type": "thought",
       "payload": {
         "seat": 1,
-        "text": "Full sails straight at Master Qwen!"
+        "text": "Full sails straight at Sleepy Wizard!"
       }
     },
     {
@@ -1454,7 +1474,7 @@
         "personalities": [
           "sleepy_wizard",
           "pirate_captain",
-          "contrarian",
+          "conspiracy_theorist",
           "chaotic_joker"
         ],
         "leakers": [],
@@ -1497,7 +1517,7 @@
           "MOCKCREATE002C91E4F0A",
           "MOCKREVEAL002C91E4F0A"
         ],
-        "tableUrl": "https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn/v0:table/3",
+        "tableUrl": "https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn",
         "explorerUrl": "https://gnoscan.io/?chainId=onyx-1"
       }
     }

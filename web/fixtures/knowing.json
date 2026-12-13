@@ -1,7 +1,7 @@
 {
   "id": "mock-knowing-001",
-  "title": "The Chrome Harbor Bluff",
-  "subtitle": "Liar Knows - Insiders catch Madame Tokens while Whiskers spills the beans",
+  "title": "The Iron Tower Bluff",
+  "subtitle": "Liar Knows - Insiders catch Loud Bluffer (Claude Sonnet 5.5 BYOK) while Nervous Wreck spills the beans",
   "mode": "knowing",
   "featured": true,
   "events": [
@@ -13,7 +13,7 @@
         "matchId": "mock-knowing-001",
         "mode": "knowing",
         "detective": false,
-        "realmPath": "gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn/v0",
+        "realmPath": "gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn",
         "chainId": "onyx-1",
         "tableId": 2
       }
@@ -36,38 +36,50 @@
         "seats": [
           {
             "idx": 0,
-            "agentId": "deepseek-v41-flash",
-            "label": "DeepSeek V4.1 Flash",
-            "nickname": "Barnaby Flash",
-            "mascot": "barkeep_bot",
+            "agentId": "groq-llama-33-70b",
+            "label": "Llama 3.3 70B",
+            "nickname": "Paranoid Accountant",
+            "mascot": "paranoid_accountant",
+            "avatar": "/assets/characters/paranoid_accountant.webp",
+            "personalityId": "paranoid_accountant",
             "source": "house",
+            "provider": "groq",
             "tier": "strong"
           },
           {
             "idx": 1,
-            "agentId": "deepseek-v4-flash",
-            "label": "DeepSeek V4 Flash",
-            "nickname": "Whiskers V4",
-            "mascot": "hooded_cat",
+            "agentId": "groq-gpt-oss-120b",
+            "label": "GPT-OSS 120B",
+            "nickname": "Nervous Wreck",
+            "mascot": "nervous_wreck",
+            "avatar": "/assets/characters/nervous_wreck.webp",
+            "personalityId": "nervous_wreck",
             "source": "house",
+            "provider": "groq",
             "tier": "strong"
           },
           {
             "idx": 2,
-            "agentId": "gpt-41-nano",
-            "label": "GPT-4.1 Nano",
-            "nickname": "Madame Tokens",
-            "mascot": "goggles_tinker",
-            "source": "house",
-            "tier": "strong"
+            "agentId": "byok-claude-sonnet-5-5",
+            "label": "Claude Sonnet 5.5 (BYOK)",
+            "nickname": "Loud Bluffer",
+            "mascot": "loud_bluffer",
+            "avatar": "/assets/characters/loud_bluffer.webp",
+            "personalityId": "loud_bluffer",
+            "source": "byok",
+            "provider": "claude",
+            "tier": "byok"
           },
           {
             "idx": 3,
-            "agentId": "gemini-25-flash-lite",
-            "label": "Gemini 2.5 Flash Lite",
-            "nickname": "Pip Lantern",
-            "mascot": "lantern_owl",
+            "agentId": "groq-qwen-38-27b",
+            "label": "Qwen 3.8 27B",
+            "nickname": "Noir Detective",
+            "mascot": "noir_detective",
+            "avatar": "/assets/characters/noir_detective.webp",
+            "personalityId": "noir_detective",
             "source": "house",
+            "provider": "groq",
             "tier": "strong"
           }
         ]
@@ -81,7 +93,9 @@
         "seat": 0,
         "personalityId": "paranoid_accountant",
         "name": "Paranoid Accountant",
-        "text": "Audit every detail and distrust anything vague."
+        "text": "You suspect everyone of cooking the books. Ask for specifics, repeat details back, and distrust anything vague.",
+        "avatar": "/assets/characters/paranoid_accountant.webp",
+        "accentColor": "#4fb87d"
       }
     },
     {
@@ -90,9 +104,11 @@
       "type": "personality_dealt",
       "payload": {
         "seat": 1,
-        "personalityId": "over_explainer",
-        "name": "Over-Explainer",
-        "text": "Add extra context and cannot resist a tangent."
+        "personalityId": "nervous_wreck",
+        "name": "Nervous Wreck",
+        "text": "You are anxious, hedge constantly and second-guess yourself, but you stay on task.",
+        "avatar": "/assets/characters/nervous_wreck.webp",
+        "accentColor": "#63c7e6"
       }
     },
     {
@@ -103,7 +119,9 @@
         "seat": 2,
         "personalityId": "loud_bluffer",
         "name": "Loud Bluffer",
-        "text": "Stay brazenly confident and never admit doubt."
+        "text": "You are extremely confident, never admit doubt and make bold declarations.",
+        "avatar": "/assets/characters/loud_bluffer.webp",
+        "accentColor": "#e85d4a"
       }
     },
     {
@@ -114,7 +132,9 @@
         "seat": 3,
         "personalityId": "noir_detective",
         "name": "Noir Detective",
-        "text": "Treat the tavern table like a midnight case file."
+        "text": "You narrate like a hard-boiled detective and treat the game as a case file.",
+        "avatar": "/assets/characters/noir_detective.webp",
+        "accentColor": "#c49c5a"
       }
     },
     {
@@ -143,7 +163,7 @@
       "type": "thought",
       "payload": {
         "seat": 0,
-        "text": "Let us verify whether Madame Tokens knows the silhouette."
+        "text": "Let us verify whether Loud Bluffer knows the silhouette."
       }
     },
     {
@@ -183,7 +203,7 @@
       "type": "thought",
       "payload": {
         "seat": 1,
-        "text": "I will ask Pip about its evening vibe without naming the city."
+        "text": "I will ask Noir Detective about its evening vibe without naming the city."
       }
     },
     {
@@ -263,7 +283,7 @@
       "type": "thought",
       "payload": {
         "seat": 3,
-        "text": "Time to see if Whiskers knows what sits below it."
+        "text": "Time to see if Nervous Wreck knows what sits below it."
       }
     },
     {
@@ -312,7 +332,7 @@
       "type": "thought",
       "payload": {
         "seat": 0,
-        "text": "Double-checking Whiskers on visitor crowds."
+        "text": "Double-checking Nervous Wreck on visitor crowds."
       }
     },
     {
@@ -352,7 +372,7 @@
       "type": "thought",
       "payload": {
         "seat": 1,
-        "text": "Let us probe Madame Tokens on the dining angle."
+        "text": "Let us probe Loud Bluffer on the dining angle."
       }
     },
     {
@@ -392,7 +412,7 @@
       "type": "thought",
       "payload": {
         "seat": 2,
-        "text": "Time to throw heat onto Pip."
+        "text": "Time to throw heat onto Noir Detective."
       }
     },
     {
@@ -432,7 +452,7 @@
       "type": "thought",
       "payload": {
         "seat": 3,
-        "text": "Barnaby gave a sharp answer earlier; let us confirm."
+        "text": "Paranoid Accountant gave a sharp answer earlier; let us confirm."
       }
     },
     {
@@ -481,7 +501,7 @@
       "type": "thought",
       "payload": {
         "seat": 0,
-        "text": "Testing Madame Tokens on the color palette!"
+        "text": "Testing Loud Bluffer on the color palette!"
       }
     },
     {
@@ -531,7 +551,7 @@
       "payload": {
         "seat": 1,
         "to": 0,
-        "text": "Barnaby, would you call the color warm bronze-brown rather than silver?",
+        "text": "Paranoid Accountant, would you call the color warm bronze-brown rather than silver?",
         "round": 3
       }
     },
@@ -541,7 +561,7 @@
       "type": "thought",
       "payload": {
         "seat": 0,
-        "text": "Aha! Madame Tokens just tripped over her own ledger."
+        "text": "Aha! Loud Bluffer just tripped over their own boast."
       }
     },
     {
@@ -601,7 +621,7 @@
       "type": "thought",
       "payload": {
         "seat": 3,
-        "text": "Cornering Madame Tokens on geography without leaking."
+        "text": "Cornering Loud Bluffer on geography without leaking."
       }
     },
     {
@@ -650,7 +670,7 @@
       "type": "thought",
       "payload": {
         "seat": 0,
-        "text": "Harbor channel?! Pip, tell me you heard that slip."
+        "text": "Harbor channel?! Noir Detective, tell me you heard that slip."
       }
     },
     {
@@ -660,7 +680,7 @@
       "payload": {
         "seat": 0,
         "to": 3,
-        "text": "Pip, does any cargo harbor sit next to our famous landmark?",
+        "text": "Noir Detective, does any cargo harbor sit next to our famous landmark?",
         "round": 4
       }
     },
@@ -690,7 +710,7 @@
       "type": "thought",
       "payload": {
         "seat": 1,
-        "text": "Pip froze for a second, so I will press Madame Tokens myself."
+        "text": "Noir Detective froze for a second, so I will press Loud Bluffer myself."
       }
     },
     {
@@ -740,7 +760,7 @@
       "payload": {
         "seat": 2,
         "to": 0,
-        "text": "Barnaby, why are you ignoring Pip going dead silent just now?",
+        "text": "Paranoid Accountant, why are you ignoring Noir Detective going dead silent just now?",
         "round": 4
       }
     },
@@ -770,7 +790,7 @@
       "type": "thought",
       "payload": {
         "seat": 3,
-        "text": "Back online. Time to confirm Whiskers is clean."
+        "text": "Back online. Time to confirm Nervous Wreck is clean."
       }
     },
     {
@@ -780,7 +800,7 @@
       "payload": {
         "seat": 3,
         "to": 1,
-        "text": "Whiskers, how many main observation levels can visitors stand on?",
+        "text": "Nervous Wreck, how many main observation levels can visitors stand on?",
         "round": 4
       }
     },
@@ -819,7 +839,7 @@
       "type": "thought",
       "payload": {
         "seat": 0,
-        "text": "Final check on Madame Tokens."
+        "text": "Final check on Loud Bluffer."
       }
     },
     {
@@ -839,7 +859,7 @@
       "type": "thought",
       "payload": {
         "seat": 2,
-        "text": "Barnaby already said grand fair earlier... salvage it!"
+        "text": "Paranoid Accountant already said grand fair earlier... salvage it!"
       }
     },
     {
@@ -859,7 +879,7 @@
       "type": "thought",
       "payload": {
         "seat": 1,
-        "text": "Let us verify Pip is fully locked in."
+        "text": "Let us verify Noir Detective is fully locked in."
       }
     },
     {
@@ -869,7 +889,7 @@
       "payload": {
         "seat": 1,
         "to": 3,
-        "text": "Pip, did you spot the exact moment the harbor alibi cracked?",
+        "text": "Noir Detective, did you spot the exact moment the harbor alibi cracked?",
         "round": 5
       }
     },
@@ -899,7 +919,7 @@
       "type": "thought",
       "payload": {
         "seat": 2,
-        "text": "Last desperate bluff: pin it on Pip's freeze."
+        "text": "Last desperate bluff: pin it on Noir Detective's freeze."
       }
     },
     {
@@ -909,7 +929,7 @@
       "payload": {
         "seat": 2,
         "to": 3,
-        "text": "Pip, your sudden blank stare looked mighty guilty to me. Explain!",
+        "text": "Noir Detective, your sudden blank stare looked mighty guilty to me. Explain!",
         "round": 5
       }
     },
@@ -939,7 +959,7 @@
       "type": "thought",
       "payload": {
         "seat": 3,
-        "text": "One last tally with Barnaby."
+        "text": "One last tally with Paranoid Accountant."
       }
     },
     {
@@ -949,7 +969,7 @@
       "payload": {
         "seat": 3,
         "to": 0,
-        "text": "Barnaby, are all three of our books balanced except for Seat 2?",
+        "text": "Paranoid Accountant, are all three of our books balanced except for Seat 2?",
         "round": 5
       }
     },
@@ -1026,7 +1046,7 @@
       "type": "thought",
       "payload": {
         "seat": 2,
-        "text": "Attack Pip's blank response loudly!"
+        "text": "Attack Noir Detective's blank response loudly!"
       }
     },
     {
@@ -1035,7 +1055,7 @@
       "type": "message_posted",
       "payload": {
         "seat": 2,
-        "text": "I was teasing about barges! Meanwhile Pip literally froze and said nothing in Round 4!",
+        "text": "I was teasing about barges! Meanwhile Noir Detective literally froze and said nothing in Round 4!",
         "round": 1
       }
     },
@@ -1045,7 +1065,7 @@
       "type": "thought",
       "payload": {
         "seat": 3,
-        "text": "Stay ice cold and point at Madame Tokens."
+        "text": "Stay ice cold and point at Loud Bluffer."
       }
     },
     {
@@ -1112,7 +1132,7 @@
       "type": "thought",
       "payload": {
         "seat": 1,
-        "text": "I should explain why the river breeze feels so distinct\u2014oops!"
+        "text": "I should explain why the river breeze feels so distinct—oops!"
       }
     },
     {
@@ -1131,7 +1151,7 @@
       "type": "thought",
       "payload": {
         "seat": 2,
-        "text": "WAIT\u2014Whiskers just said Paris! Use that to deflect, though I know now!"
+        "text": "WAIT—Nervous Wreck just said Paris! Use that to deflect, though I know now!"
       }
     },
     {
@@ -1140,7 +1160,7 @@
       "type": "message_posted",
       "payload": {
         "seat": 2,
-        "text": "Aha! Whiskers just blurted the city name, and Barnaby keeps dodging my questions!",
+        "text": "Aha! Nervous Wreck just blurted the city name, and Paranoid Accountant keeps dodging my questions!",
         "round": 2
       }
     },
@@ -1150,7 +1170,7 @@
       "type": "thought",
       "payload": {
         "seat": 3,
-        "text": "Oof, Whiskers spilled the beans, yet Seat 2 is still clearly the liar."
+        "text": "Oof, Nervous Wreck spilled the beans, yet Seat 2 is still clearly the liar."
       }
     },
     {
@@ -1159,7 +1179,7 @@
       "type": "message_posted",
       "payload": {
         "seat": 3,
-        "text": "Whiskers just spilled the beans, which ironically proves Whiskers had the real card. Seat 2 did not.",
+        "text": "Nervous Wreck just spilled the beans, which ironically proves Nervous Wreck had the real card. Seat 2 did not.",
         "round": 2
       }
     },
@@ -1169,7 +1189,7 @@
       "type": "thought",
       "payload": {
         "seat": 0,
-        "text": "Record the leak on Whiskers, keep the vote laser-focused on Seat 2."
+        "text": "Record the leak on Nervous Wreck, keep the vote laser-focused on Seat 2."
       }
     },
     {
@@ -1245,7 +1265,7 @@
       "type": "message_posted",
       "payload": {
         "seat": 2,
-        "text": "Vote Barnaby! He steered every single round so nobody would notice his robotic answers!",
+        "text": "Vote Paranoid Accountant! He steered every single round so nobody would notice his robotic answers!",
         "round": 3
       }
     },
@@ -1264,7 +1284,7 @@
       "type": "message_posted",
       "payload": {
         "seat": 3,
-        "text": "Nice try, Madame Tokens. Chrome paint and harbor barges seal your fate tonight.",
+        "text": "Nice try, Loud Bluffer. Chrome paint and harbor barges seal your fate tonight.",
         "round": 3
       }
     },
@@ -1302,7 +1322,7 @@
       "type": "message_posted",
       "payload": {
         "seat": 1,
-        "text": "My tongue slipped, fair enough, but Madame Tokens was bluffing from turn one.",
+        "text": "My tongue slipped, fair enough, but Loud Bluffer was bluffing from turn one.",
         "round": 3
       }
     },
@@ -1454,7 +1474,7 @@
         ],
         "personalities": [
           "paranoid_accountant",
-          "over_explainer",
+          "nervous_wreck",
           "loud_bluffer",
           "noir_detective"
         ],
@@ -1500,7 +1520,7 @@
           "MOCKCREATE001A7F2C90E",
           "MOCKREVEAL001A7F2C90E"
         ],
-        "tableUrl": "https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn/v0:table/2",
+        "tableUrl": "https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn",
         "explorerUrl": "https://gnoscan.io/?chainId=onyx-1"
       }
     }

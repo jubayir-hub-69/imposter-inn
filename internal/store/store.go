@@ -127,6 +127,12 @@ CREATE TABLE IF NOT EXISTS budget_ledger (
 	created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_budget_created ON budget_ledger(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+);
 `
 	_, err := s.db.Exec(ddl)
 	if err != nil {
@@ -310,4 +316,23 @@ WHERE created_at >= ? AND (visitor_id = ? OR (ip_hash != '' AND ip_hash = ?))`,
 		sinceUnix, visitorID, ipHash,
 	).Scan(&cnt)
 	return cnt, err
+}
+
+func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
+	var val string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM app_settings WHERE key=?`, key).Scan(&val)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return val, err
+}
+
+func (s *Store) SetSetting(ctx context.Context, key, value string) error {
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO app_settings (key, value, updated_at)
+VALUES (?, ?, ?)
+ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`,
+		key, value, time.Now().Unix(),
+	)
+	return err
 }

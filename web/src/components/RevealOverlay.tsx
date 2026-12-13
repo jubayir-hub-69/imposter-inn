@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BeanIcon, ChainBadgeIcon, MaskIcon } from './art/PixelIcons';
-import { MascotSprite } from './art/MascotSprite';
+import { CharacterAvatar } from './art/CharacterAvatar';
 import { ConfettiCanvas } from './art/ConfettiCanvas';
 import { tavernAudio } from '../engine/sound';
 import type { MatchViewState } from '../engine/matchReducer';
@@ -17,7 +17,7 @@ interface RevealOverlayProps {
 // stage 0 (0.0s): Dim room + drumroll + raised vote hands
 // stage 1 (1.5s): Votes land one-by-one (voteIndex 1..4) with thud
 // stage 2 (4.2s): Spotlight on most-voted seat (or tie)
-// stage 3 (5.6s): Pause -> IMPOSTER! / INSIDER! / TIE! stamp with shake
+// stage 3 (5.6s): Pause -> IMPOSTER! / INSIDER! / TIE! wax stamp with shake
 // stage 4 (7.4s): Secret & hint/alt cards flip + bean splash for leakers
 // stage 5 (9.4s): Winner confetti + cheering/slumping + final banner & CTAs
 export function RevealOverlay({
@@ -104,7 +104,6 @@ export function RevealOverlay({
   const accusedSeat = settled.accused >= 0 ? view.seats[settled.accused] : null;
   const isTie = settled.accused === -1;
 
-  // Running tallies as votes land one by one
   const runningTallies = [0, 0, 0, 0];
   for (let i = 0; i < Math.min(landedVotes, voterTargets.length); i++) {
     const target = voterTargets[i];
@@ -134,8 +133,7 @@ export function RevealOverlay({
   return (
     <div
       className={`reveal-overlay ${stage === 3 ? 'reveal-shake' : ''}`}
-      role="dialog"
-      aria-modal="false"
+      role="region"
       aria-label="Match Vote Reveal Sequence"
     >
       <ConfettiCanvas active={stage >= 5} insidersWin={settled.insidersWin} />
@@ -159,6 +157,7 @@ export function RevealOverlay({
               stage >= 2 && (accusedSeat ? idx === accusedSeat.info.idx : runningTallies[idx] >= 2);
             const isImp = idx === reveal.imposterSeat;
             const isWinner = settled.insidersWin ? !isImp : isImp;
+            const charName = seat.personality?.name || seat.info.nickname || `Seat ${idx + 1}`;
             const expr =
               stage >= 5
                 ? isWinner
@@ -174,18 +173,23 @@ export function RevealOverlay({
 
             return (
               <div
-                key={seat.info.agentId}
+                key={`${idx}-${seat.info.agentId}`}
                 className={`reveal-seat-box ${isSpotlight ? 'reveal-spotlight' : ''} ${stage >= 5 && isWinner ? 'reveal-winner-box' : ''}`}
               >
                 <div className="reveal-mascot-holder">
-                  <MascotSprite mascot={seat.info.mascot} expression={expr} size={58} />
+                  <CharacterAvatar
+                    personalityId={seat.personality?.id || seat.info.personalityId || seat.info.mascot}
+                    avatarUrl={seat.personality?.avatar || seat.info.avatar}
+                    name={charName}
+                    expression={expr}
+                    size={64}
+                  />
                   {stage === 0 && <span className="raised-hand-chip">VOTE READY</span>}
                 </div>
 
-                <div className="reveal-seat-name">{seat.info.nickname}</div>
+                <div className="reveal-seat-name">{charName}</div>
                 <div className="reveal-seat-model">{seat.info.label}</div>
 
-                {/* Votes landing one by one */}
                 <div className="reveal-vote-pips" aria-label={`${runningTallies[idx]} votes`}>
                   {runningTallies[idx] > 0 ? (
                     <span className="vote-count-pill">
@@ -196,7 +200,6 @@ export function RevealOverlay({
                   )}
                 </div>
 
-                {/* Role badge once stamped */}
                 {stage >= 3 && isImp && (
                   <div className="reveal-role-tag role-imp">
                     <MaskIcon size={14} />
@@ -204,7 +207,6 @@ export function RevealOverlay({
                   </div>
                 )}
 
-                {/* Leaker bean splash */}
                 {stage >= 4 && safeLeakers.includes(idx) && (
                   <div className="reveal-bean-splash" role="status">
                     <BeanIcon size={16} />
@@ -219,15 +221,25 @@ export function RevealOverlay({
         {/* Vote log strip as each vote thuds in */}
         {stage >= 1 && stage < 4 && (
           <div className="reveal-vote-feed">
-            {voterTargets.slice(0, landedVotes).map((targetIdx, voterIdx) => (
-              <span key={voterIdx} className="vote-feed-chip">
-                {view.seats[voterIdx]?.info.nickname} -&gt; {view.seats[targetIdx]?.info.nickname}
-              </span>
-            ))}
+            {voterTargets.slice(0, landedVotes).map((targetIdx, voterIdx) => {
+              const vName =
+                view.seats[voterIdx]?.personality?.name ||
+                view.seats[voterIdx]?.info.nickname ||
+                `P${voterIdx + 1}`;
+              const tName =
+                view.seats[targetIdx]?.personality?.name ||
+                view.seats[targetIdx]?.info.nickname ||
+                `P${targetIdx + 1}`;
+              return (
+                <span key={voterIdx} className="vote-feed-chip">
+                  {vName} -&gt; {tName}
+                </span>
+              );
+            })}
           </div>
         )}
 
-        {/* Giant Stamp */}
+        {/* Giant Wax-Seal Stamp */}
         {stage >= 3 && (
           <div className={`reveal-stamp ${stampVariant}`} role="status">
             {stampLabel}
@@ -254,7 +266,8 @@ export function RevealOverlay({
                   : view.roles?.hint || '(Vague hint)'}
               </strong>
               <span className="reveal-card-note">
-                Held by: {impSeat?.info.nickname ?? `Seat ${reveal.imposterSeat + 1}`}
+                Held by: {impSeat?.personality?.name || impSeat?.info.nickname || `Seat ${reveal.imposterSeat + 1}`}{' '}
+                ({impSeat?.info.label})
               </span>
             </div>
             <div className="reveal-info-card">
@@ -265,7 +278,7 @@ export function RevealOverlay({
           </div>
         )}
 
-        {/* Final Action Buttons (Section 11.4 step 7) */}
+        {/* Final Action Buttons */}
         {stage >= 5 && (
           <div className="reveal-actions">
             <button type="button" className="btn-tavern-primary" onClick={onRematch}>

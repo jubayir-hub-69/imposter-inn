@@ -176,30 +176,51 @@ func (c *Client) checkStartupBalances() error {
 		all = append(all, c.agents[fmt.Sprintf("agent%d", i)])
 	}
 
+	var (
+		wg       sync.WaitGroup
+		errMu    sync.Mutex
+		firstErr error
+	)
 	for _, q := range all {
-		var coins std.Coins
-		var err error
-		for attempt := 0; attempt < 3; attempt++ {
-			coins, _, err = q.client.QueryBalance(q.addr)
-			if err == nil {
-				break
+		q := q
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var coins std.Coins
+			var err error
+			for attempt := 0; attempt < 3; attempt++ {
+				coins, _, err = q.client.QueryBalance(q.addr)
+				if err == nil {
+					break
+				}
+				if attempt < 2 {
+					time.Sleep(time.Second)
+				}
 			}
-			if attempt < 2 {
-				time.Sleep(time.Second)
+			if err != nil {
+				errMu.Lock()
+				if firstErr == nil {
+					firstErr = fmt.Errorf("query balance for %s (%s): %w", q.role, q.addr.String(), err)
+				}
+				errMu.Unlock()
+				return
 			}
-		}
-		if err != nil {
-			return fmt.Errorf("query balance for %s (%s): %w", q.role, q.addr.String(), err)
-		}
-		bal := coins.AmountOf("ugnot")
-		if q.role == "dealer" && bal < c.cfg.GnoMinBalanceUgnot {
-			return fmt.Errorf("dealer balance too low to run matches: %d ugnot (min %d ugnot)", bal, c.cfg.GnoMinBalanceUgnot)
-		}
-		if bal < c.cfg.GnoMinBalanceUgnot {
-			c.logger.Warn("agent key balance below threshold", "role", q.role, "addr", q.addr.String(), "ugnot", bal, "min_ugnot", c.cfg.GnoMinBalanceUgnot)
-		}
+			bal := coins.AmountOf("ugnot")
+			if q.role == "dealer" && bal < c.cfg.GnoMinBalanceUgnot {
+				errMu.Lock()
+				if firstErr == nil {
+					firstErr = fmt.Errorf("dealer balance too low to run matches: %d ugnot (min %d ugnot)", bal, c.cfg.GnoMinBalanceUgnot)
+				}
+				errMu.Unlock()
+				return
+			}
+			if bal < c.cfg.GnoMinBalanceUgnot {
+				c.logger.Warn("agent key balance below threshold", "role", q.role, "addr", q.addr.String(), "ugnot", bal, "min_ugnot", c.cfg.GnoMinBalanceUgnot)
+			}
+		}()
 	}
-	return nil
+	wg.Wait()
+	return firstErr
 }
 
 func (c *Client) AddressForRole(role string) (string, error) {

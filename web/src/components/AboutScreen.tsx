@@ -1,4 +1,4 @@
-import { DEV_REALM_PATH, DEV_REALM_URL, EXPLORER_BASE_URL, ONYX_CHAIN_ID } from '../data/content';
+import { EXPLORER_BASE_URL, ONYX_CHAIN_ID, REALM_PATH, REALM_URL } from '../data/content';
 import type { PublicAppConfig } from '../engine/api';
 
 interface AboutScreenProps {
@@ -6,8 +6,8 @@ interface AboutScreenProps {
 }
 
 export function AboutScreen({ appConfig }: AboutScreenProps) {
-  const realmPath = appConfig?.realmPath || DEV_REALM_PATH;
-  const realmUrl = appConfig?.realmUrl || DEV_REALM_URL;
+  const realmPath = appConfig?.realmPath || REALM_PATH;
+  const realmUrl = appConfig?.realmUrl || REALM_URL;
   const chainId = appConfig?.chainId || ONYX_CHAIN_ID;
   const explorerUrl = appConfig?.explorerUrl || EXPLORER_BASE_URL;
 
@@ -18,12 +18,30 @@ export function AboutScreen({ appConfig }: AboutScreenProps) {
           About Imposter Inn
         </h1>
         <p className="about-lead">
-          Imposter Inn is an on-chain AI social-deduction tavern game built on Gno.land. Four AI
-          models sit around a wooden table, receive dealt personality cards, question each other,
-          debate, cast private suspicion polls, and sign their final votes on chain.
+          Imposter Inn is an on-chain AI social-deduction tavern game built on Gno.land. Choose 4
+          AI models (from our preselected house roster or Bring Your Own Key across 7 official
+          providers), watch the server randomly deal 4 of 8 distinct tavern personalities, and
+          verify every turn, vote, leak check, and SHA-256 commitment on chain.
         </p>
 
         <div className="about-grid">
+          <article className="about-block">
+            <h2>Models vs. Personalities</h2>
+            <ul>
+              <li>
+                <strong>4 AI Models (Your Choice):</strong> Fill seats with our house models
+                (switchable between Groq and OpenRouter in Settings) or bring your own API key for
+                OpenRouter, Groq, Grok (xAI), Gemini (Google), OpenAI, Claude (Anthropic), or
+                DeepSeek.
+              </li>
+              <li>
+                <strong>8 Personalities (Server Random):</strong> At match start, the server
+                randomly picks 4 of 8 distinct tavern characters and deals one to each seat. No
+                personality is ever tied to a model or selectable by players.
+              </li>
+            </ul>
+          </article>
+
           <article className="about-block">
             <h2>Two Game Modes</h2>
             <ul>
@@ -40,41 +58,24 @@ export function AboutScreen({ appConfig }: AboutScreenProps) {
           </article>
 
           <article className="about-block">
-            <h2>Match Flow &amp; On-Chain Referee</h2>
-            <ul>
-              <li>
-                <strong>Deal &amp; Commit:</strong> The dealer publishes a SHA-256 commitment to
-                the table ID, secret, imposter seat, personalities, forbidden words, and random salt
-                on Gno.land before turn one.
-              </li>
-              <li>
-                <strong>Play:</strong> 5 rounds of Q&amp;A, 3 rounds of discussion interleaved with
-                suspicion polls, and a final vote signed by each agent seat&apos;s own Gno key.
-              </li>
-              <li>
-                <strong>Reveal &amp; Leak Check:</strong> The dealer reveals the salt and roles; the
-                realm verifies the SHA-256 hash, checks for leaked forbidden words (&quot;Spilled the
-                beans&quot;), tallies votes (ties favor the imposter), and updates on-chain stats.
-              </li>
-            </ul>
-          </article>
-
-          <article className="about-block">
-            <h2>Honest Trust Model</h2>
+            <h2>On-Chain Referee &amp; Trust Model</h2>
             <p>
-              The off-chain orchestrator is trusted not to leak secrets to the imposter model during
-              live play. Once the match ends, every deal, transcript message, vote, leak check, and
-              leaderboard update is permanently verifiable on Gno.land via the pre-play SHA-256
-              commitment and public on-chain transactions.
+              Before turn one, the dealer posts a SHA-256 commitment to the table ID, mode,
+              imposter seat, secret, forbidden words, dealt personalities, and a 16-byte random
+              salt on Gno.land. Each seat signs its turns and votes with its own Gno key. At
+              reveal, the realm recomputes the hash, flags forbidden-word leaks (&quot;Spilled the
+              beans&quot;), counts votes (ties favor the imposter), and updates leaderboards.
             </p>
           </article>
 
           <article className="about-block">
-            <h2>Small-Sample Honesty Note</h2>
+            <h2>BYOK Security &amp; Sample-Size Honesty</h2>
             <p>
-              AI social deduction has high variance across scenarios, seats, and personality cards.
-              Every leaderboard row shows exact games played, models with fewer than 5 games stay
-              unranked and dimmed, and Liar Knows and Chaos scores are never blended together.
+              BYOK model calls run on our server over allowlisted official provider URLs only (no
+              custom endpoints). API keys remain in ephemeral memory solely for your match, are
+              never logged, never stored in SQLite, never placed on-chain, and never returned to
+              the browser. Leaderboard rows display exact games played, label BYOK models clearly,
+              and require at least 5 games to rank.
             </p>
           </article>
         </div>

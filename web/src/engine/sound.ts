@@ -1,32 +1,61 @@
-// Original Web Audio API retro 8-bit tavern sound synthesizer (0 KB external assets).
-// Audio stays muted/locked until unlocked by a user gesture (pressing "Deal!" or unmuting).
+// Tavern CC0 Game Audio Engine powered by verified Kenney.nl Interface Sounds (CC0 1.0 Universal).
+// Locked until explicit user interaction (Deal / unmute) to satisfy browser autoplay policy.
+// Mute preference persisted in localStorage.
 
-const MUTE_KEY = 'imposter_inn_muted_v1';
+const MUTE_KEY = 'imposter_inn_sound_muted';
 
-class TavernAudio {
+type SfxName =
+  | 'blip'
+  | 'bell'
+  | 'card_deal'
+  | 'tick'
+  | 'scroll'
+  | 'drumroll'
+  | 'thud'
+  | 'stamp'
+  | 'fanfare'
+  | 'fail'
+  | 'bean_spill';
+
+const SFX_URLS: Record<SfxName, string> = {
+  blip: '/assets/sfx/blip.wav',
+  bell: '/assets/sfx/bell.wav',
+  card_deal: '/assets/sfx/card_deal.wav',
+  tick: '/assets/sfx/tick.wav',
+  scroll: '/assets/sfx/scroll.wav',
+  drumroll: '/assets/sfx/drumroll.wav',
+  thud: '/assets/sfx/thud.wav',
+  stamp: '/assets/sfx/stamp.wav',
+  fanfare: '/assets/sfx/fanfare.wav',
+  fail: '/assets/sfx/fail.wav',
+  bean_spill: '/assets/sfx/bean_spill.wav',
+};
+
+class TavernSoundEngine {
   private ctx: AudioContext | null = null;
+  private buffers = new Map<SfxName, AudioBuffer>();
+  private loading = false;
   private unlocked = false;
-  private muted = false;
+  private muted: boolean;
 
   constructor() {
+    let saved = false;
     try {
-      const saved = window.localStorage.getItem(MUTE_KEY);
-      if (saved === 'true') {
-        this.muted = true;
-      }
+      saved = window.localStorage.getItem(MUTE_KEY) === '1';
     } catch {
-      // Ignore storage errors in private browsing
+      saved = false;
     }
+    this.muted = saved;
   }
 
   isMuted(): boolean {
     return this.muted;
   }
 
-  setMuted(mute: boolean): void {
-    this.muted = mute;
+  setMuted(next: boolean): void {
+    this.muted = next;
     try {
-      window.localStorage.setItem(MUTE_KEY, String(mute));
+      window.localStorage.setItem(MUTE_KEY, next ? '1' : '0');
     } catch {
       // Ignore storage errors
     }
@@ -37,202 +66,166 @@ class TavernAudio {
     this.setMuted(next);
     if (!next) {
       this.unlock();
-      this.playBlip(520);
+      this.playBell();
     }
     return next;
   }
 
   unlock(): void {
     this.unlocked = true;
-    try {
-      if (!this.ctx) {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          this.ctx = new AudioCtx();
-        }
-      }
-      if (this.ctx && this.ctx.state === 'suspended') {
-        void this.ctx.resume();
-      }
-    } catch {
-      // Audio unavailable
+    const ctx = this.ensureContext();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+    if (ctx && !this.loading && this.buffers.size === 0) {
+      void this.preloadAll(ctx);
     }
   }
 
-  private getCtx(): AudioContext | null {
-    if (this.muted || !this.unlocked) return null;
-    if (!this.ctx) this.unlock();
-    if (!this.ctx || this.ctx.state !== 'running') return null;
+  private ensureContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.ctx) {
+      const AudioCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtor) return null;
+      try {
+        this.ctx = new AudioCtor();
+      } catch {
+        return null;
+      }
+    }
     return this.ctx;
   }
 
-  playBlip(freq = 440): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
+  private async preloadAll(ctx: AudioContext): Promise<void> {
+    this.loading = true;
+    const entries = Object.entries(SFX_URLS) as [SfxName, string][];
+    await Promise.allSettled(
+      entries.map(async ([name, url]) => {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) return;
+          const arr = await res.arrayBuffer();
+          const buf = await ctx.decodeAudioData(arr);
+          this.buffers.set(name, buf);
+        } catch {
+          // Ignore individual decode error (graceful fallback)
+        }
+      }),
+    );
+    this.loading = false;
+  }
+
+  private canPlay(): AudioContext | null {
+    if (this.muted || !this.unlocked) return null;
+    const ctx = this.ensureContext();
+    if (!ctx) return null;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+    return ctx;
+  }
+
+  private playBuffer(name: SfxName, volume = 0.32, playbackRate = 1.0): boolean {
+    const ctx = this.canPlay();
+    if (!ctx) return false;
+    const buf = this.buffers.get(name);
+    if (!buf) return false;
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(playbackRate, ctx.currentTime);
+
     const gain = ctx.createGain();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(freq, now);
-    gain.gain.setValueAtTime(0.025, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
-    osc.connect(gain);
+    gain.gain.setValueAtTime(volume, ctx.currentTime);
+    src.connect(gain);
     gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.05);
+    src.start();
+    return true;
   }
 
-  playBell(): void {
-    const ctx = this.getCtx();
+  private synthFallback(freq: number, dur: number, vol = 0.05): void {
+    const ctx = this.canPlay();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    [660, 990].forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, now + idx * 0.06);
-      gain.gain.setValueAtTime(0.07, now + idx * 0.06);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.35);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.06);
-      osc.stop(now + idx * 0.06 + 0.38);
-    });
-  }
-
-  playTick(): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(760, now);
-    osc.frequency.exponentialRampToValueAtTime(340, now + 0.05);
-    gain.gain.setValueAtTime(0.05, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    osc.frequency.setValueAtTime(freq, ctx.currentTime);
+    gain.gain.setValueAtTime(vol, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.065);
+    osc.start();
+    osc.stop(ctx.currentTime + dur + 0.01);
+  }
+
+  playBlip(pitchHz = 440): void {
+    const rate = Math.max(0.8, Math.min(1.25, pitchHz / 440));
+    if (!this.playBuffer('blip', 0.16, rate)) {
+      this.synthFallback(pitchHz, 0.03, 0.03);
+    }
+  }
+
+  playBell(): void {
+    if (!this.playBuffer('bell', 0.28, 1.0)) {
+      this.synthFallback(660, 0.18, 0.06);
+    }
+  }
+
+  playCardDeal(): void {
+    if (!this.playBuffer('card_deal', 0.26, 1.05)) {
+      this.synthFallback(520, 0.08, 0.04);
+    }
+  }
+
+  playScroll(): void {
+    if (!this.playBuffer('scroll', 0.24, 1.0)) {
+      this.synthFallback(580, 0.09, 0.04);
+    }
+  }
+
+  playTick(): void {
+    if (!this.playBuffer('tick', 0.26, 1.0)) {
+      this.synthFallback(720, 0.05, 0.05);
+    }
   }
 
   playDrumroll(): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    for (let i = 0; i < 12; i++) {
-      const t = now + i * 0.095;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(115 + (i % 2) * 18, t);
-      osc.frequency.exponentialRampToValueAtTime(60, t + 0.07);
-      gain.gain.setValueAtTime(0.045 + i * 0.004, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.085);
+    if (!this.playBuffer('drumroll', 0.3, 0.9)) {
+      this.synthFallback(220, 0.25, 0.05);
     }
   }
 
   playThud(): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(150, now);
-    osc.frequency.exponentialRampToValueAtTime(42, now + 0.16);
-    gain.gain.setValueAtTime(0.14, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.19);
+    if (!this.playBuffer('thud', 0.36, 0.92)) {
+      this.synthFallback(140, 0.14, 0.08);
+    }
   }
 
   playStamp(): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(210, now);
-    osc.frequency.exponentialRampToValueAtTime(55, now + 0.24);
-    gain.gain.setValueAtTime(0.16, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.3);
-  }
-
-  playConfettiFanfare(): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((freq, i) => {
-      const t = now + i * 0.09;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.055, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.26);
-    });
-  }
-
-  playComedicFail(): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const notes = [349.23, 329.63, 311.13, 261.63];
-    notes.forEach((freq, i) => {
-      const t = now + i * 0.17;
-      const dur = i === notes.length - 1 ? 0.42 : 0.15;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(freq, t);
-      if (i === notes.length - 1) {
-        osc.frequency.linearRampToValueAtTime(freq - 24, t + dur);
-      }
-      gain.gain.setValueAtTime(0.055, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + dur + 0.02);
-    });
+    if (!this.playBuffer('stamp', 0.42, 0.85)) {
+      this.synthFallback(180, 0.2, 0.09);
+    }
   }
 
   playBeanSpill(): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    [520, 420, 610, 380, 490].forEach((freq, i) => {
-      const t = now + i * 0.055;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.06, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.08);
-    });
+    if (!this.playBuffer('bean_spill', 0.3, 1.0)) {
+      this.synthFallback(420, 0.14, 0.06);
+    }
+  }
+
+  playConfettiFanfare(): void {
+    if (!this.playBuffer('fanfare', 0.36, 1.0)) {
+      this.synthFallback(784, 0.24, 0.07);
+    }
+  }
+
+  playComedicFail(): void {
+    if (!this.playBuffer('fail', 0.36, 0.92)) {
+      this.synthFallback(240, 0.28, 0.07);
+    }
   }
 }
 
-export const tavernAudio = new TavernAudio();
+export const tavernAudio = new TavernSoundEngine();

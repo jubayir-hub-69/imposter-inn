@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,13 +19,16 @@ import (
 )
 
 type Engine struct {
-	content       *content.Bundle
-	chain         ChainBackend
-	store         *store.Store
-	provider      AgentProvider
-	maxLLMCalls   int
-	wallClockCap  time.Duration
-	logger        *slog.Logger
+	content      *content.Bundle
+	chain        ChainBackend
+	store        *store.Store
+	provider     AgentProvider
+	maxLLMCalls  int
+	wallClockCap time.Duration
+	logger       *slog.Logger
+
+	dealMu      sync.Mutex
+	recentDeals []string // Last 3 dealt personality set signatures to avoid repetitive deals
 }
 
 func New(
@@ -67,6 +71,15 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 	ctx, cancel := context.WithTimeout(parentCtx, e.wallClockCap)
 	defer cancel()
 
+	// Guarantee ephemeral BYOK keys are wiped from request & seat memory as soon as RunMatch exits.
+	var seats [4]SeatAssignment
+	defer func() {
+		for i := 0; i < 4; i++ {
+			seats[i].APIKey = ""
+			req.Seats[i].APIKey = ""
+		}
+	}()
+
 	start := time.Now()
 	var seqMu sync.Mutex
 	seq := 0
@@ -102,48 +115,7 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 		}
 	}
 
-	// Build 4 seats and verify distinct agents.
-	var seats [4]SeatAssignment
-	var seatAddrs, agentIDs, modelLabels, sources [4]string
-	seen := make(map[string]bool, 4)
-	for i := 0; i < 4; i++ {
-		aid := req.SeatAgentIDs[i]
-		if seen[aid] {
-			return nil, fmt.Errorf("duplicate agent id %q in seats", aid)
-		}
-		seen[aid] = true
-		spec, ok := e.content.AgentByID(aid)
-		if !ok {
-			return nil, fmt.Errorf("unknown agent id %q", aid)
-		}
-		keyRole, ok := e.content.KeyRoleForAgent(aid)
-		if !ok {
-			return nil, fmt.Errorf("no key role for agent %q", aid)
-		}
-		addr, err := e.chain.AddressForRole(keyRole)
-		if err != nil {
-			return nil, fmt.Errorf("address for %s: %w", keyRole, err)
-		}
-		seats[i] = SeatAssignment{
-			Idx:       i,
-			AgentID:   spec.ID,
-			Label:     spec.Label,
-			Nickname:  spec.Nickname,
-			Mascot:    spec.Mascot,
-			Source:    "house",
-			Tier:      spec.Tier,
-			KeyRole:   keyRole,
-			Address:   addr,
-			ModelSlug: spec.Slug,
-			MaxTokens: spec.MaxTokens,
-		}
-		seatAddrs[i] = addr
-		agentIDs[i] = spec.ID
-		modelLabels[i] = spec.Label
-		sources[i] = "house"
-	}
-
-	// Pick scenario, imposter seat, 4 distinct personalities, and 16-byte random salt.
+	// Pick scenario, imposter seat, 4 distinct randomly dealt personalities (from pool of 8), and 16-byte random salt.
 	scenario := e.pickScenario(req.ForcedScenarioID)
 	imposterSeat := req.ForcedImposter
 	if imposterSeat < 0 || imposterSeat > 3 {
@@ -159,19 +131,128 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 		hintOrAlt = scenario.ChaosAlt
 	}
 
+	// Build 4 seats cleanly separating Model (chosen by visitor) from Personality (dealt randomly by server).
+	seatSpecs := req.Seats
+	if !req.HasSeatSpecs {
+		for i := 0; i < 4; i++ {
+			seatSpecs[i] = SeatConfig{
+				Source:   "house",
+				AgentID:  req.SeatAgentIDs[i],
+				Provider: req.HouseProvider,
+			}
+		}
+	}
+
+	var seatAddrs, agentIDs, modelLabels, sources [4]string
+	for i := 0; i < 4; i++ {
+		sc := seatSpecs[i]
+		keyRole := e.content.KeyRoleForSeat(i)
+		addr, err := e.chain.AddressForRole(keyRole)
+		if err != nil {
+			return nil, fmt.Errorf("address for %s: %w", keyRole, err)
+		}
+		pers := personalities[i]
+
+		src := strings.ToLower(strings.TrimSpace(sc.Source))
+		if src == "" {
+			src = "house"
+		}
+
+		if src == "byok" {
+			provSpec, ok := e.content.BYOKProvider(sc.Provider)
+			if !ok {
+				return nil, fmt.Errorf("unsupported BYOK provider %q on seat %d", sc.Provider, i)
+			}
+			modelID := strings.TrimSpace(sc.ModelID)
+			if modelID == "" {
+				return nil, fmt.Errorf("missing BYOK model ID on seat %d", i)
+			}
+			if strings.TrimSpace(sc.APIKey) == "" {
+				return nil, fmt.Errorf("missing BYOK API key on seat %d", i)
+			}
+			baseLabel := strings.TrimSpace(sc.ModelLabel)
+			if baseLabel == "" {
+				baseLabel = e.content.BYOKModelLabel(provSpec.ID, modelID)
+			}
+			displayLabel := baseLabel
+			if !strings.HasSuffix(strings.ToUpper(displayLabel), "(BYOK)") {
+				displayLabel = baseLabel + " (BYOK)"
+			}
+			if len(displayLabel) > 64 {
+				displayLabel = strings.TrimSpace(displayLabel[:57]) + " (BYOK)"
+			}
+			byokSlug := SanitizeRealmSlug("byok-" + provSpec.ID + "-" + modelID)
+
+			seats[i] = SeatAssignment{
+				Idx:           i,
+				AgentID:       byokSlug,
+				Label:         displayLabel,
+				Nickname:      pers.Name,
+				Mascot:        pers.ID,
+				Avatar:        pers.Avatar,
+				PersonalityID: pers.ID,
+				Source:        "byok",
+				Provider:      provSpec.ID,
+				Tier:          "byok",
+				KeyRole:       keyRole,
+				Address:       addr,
+				ModelSlug:     modelID,
+				MaxTokens:     220,
+				APIKey:        sc.APIKey,
+			}
+			seatAddrs[i] = addr
+			agentIDs[i] = byokSlug
+			modelLabels[i] = displayLabel
+			sources[i] = "byok"
+		} else {
+			var spec content.AgentSpec
+			var ok bool
+			if req.HouseProvider != "" {
+				spec, ok = e.content.HouseModelForProvider(req.HouseProvider, sc.AgentID)
+			}
+			if !ok {
+				spec, ok = e.content.AgentByID(sc.AgentID)
+			}
+			if !ok {
+				return nil, fmt.Errorf("unknown house model id %q on seat %d", sc.AgentID, i)
+			}
+
+			seats[i] = SeatAssignment{
+				Idx:           i,
+				AgentID:       spec.ID,
+				Label:         spec.Label,
+				Nickname:      pers.Name,
+				Mascot:        pers.ID,
+				Avatar:        pers.Avatar,
+				PersonalityID: pers.ID,
+				Source:        "house",
+				Provider:      spec.Provider,
+				Tier:          spec.Tier,
+				KeyRole:       keyRole,
+				Address:       addr,
+				ModelSlug:     spec.Slug,
+				MaxTokens:     spec.MaxTokens,
+			}
+			seatAddrs[i] = addr
+			agentIDs[i] = spec.ID
+			modelLabels[i] = spec.Label
+			sources[i] = "house"
+		}
+	}
+
 	if e.store != nil {
 		if err := e.store.CreateMatch(ctx, store.MatchRecord{
-			MatchID:   req.MatchID,
-			Mode:      req.Mode,
-			Detective: req.Detective,
-			Status:    "running",
-			Accused:   -1,
+			MatchID:      req.MatchID,
+			Mode:         req.Mode,
+			Detective:    req.Detective,
+			Status:       "running",
+			Accused:      -1,
 			ImposterSeat: -1,
-			RealmPath: e.chain.RealmPath(),
-			ChainID:   e.chain.ChainID(),
-			Featured:  req.Featured,
-			CreatedAt: time.Now().Unix(),
-			VisitorID: req.VisitorID,
+			RealmPath:    e.chain.RealmPath(),
+			ChainID:      e.chain.ChainID(),
+			Featured:     req.Featured,
+			CreatedAt:    time.Now().Unix(),
+			VisitorID:    req.VisitorID,
 		}, req.IPHash); err != nil {
 			return nil, fmt.Errorf("create match record: %w", err)
 		}
@@ -226,6 +307,8 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 			"personalityId": personalities[i].ID,
 			"name":          personalities[i].Name,
 			"text":          personalities[i].Instruction,
+			"avatar":        personalities[i].Avatar,
+			"accentColor":   personalities[i].AccentColor,
 		})
 	}
 	emit("roles", map[string]any{
@@ -248,7 +331,6 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 	}
 
 	makeView := func(seatIdx int, round int, pendingAsker int, pendingPrompt string) SeatView {
-		// Copy transcript so provider can never mutate shared slice.
 		cp := make([]PublicMessage, len(transcript))
 		copy(cp, transcript)
 
@@ -257,7 +339,7 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 			MatchID:       req.MatchID,
 			Mode:          req.Mode,
 			SeatIdx:       seatIdx,
-			SeatName:      seats[seatIdx].Nickname,
+			SeatName:      personalities[seatIdx].Name,
 			Seats:         seats,
 			Personality:   personalities[seatIdx],
 			Category:      scenario.Category,
@@ -413,7 +495,7 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 			"polls": pollList,
 		})
 
-		// Submit all 4 polls on-chain in parallel (4 distinct signers -> 4 independent queues!)
+		// Submit all 4 polls on-chain in parallel (4 distinct signers -> 4 independent queues)
 		var txErr error
 		var txErrMu sync.Mutex
 		for s := 0; s < 4; s++ {
@@ -470,7 +552,6 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 		return nil, abortMatch(vErr.Error())
 	}
 
-	// Emit thoughts and all 4 votes together for reveal drama.
 	var votes [4]int
 	for s := 0; s < 4; s++ {
 		votes[s] = voteMoves[s].Suspect
@@ -710,15 +791,45 @@ func (e *Engine) pickScenario(forcedID string) content.Scenario {
 	return e.content.Scenarios[cryptoRandInt(len(e.content.Scenarios))]
 }
 
+// dealPersonalities randomly picks 4 distinct personalities from the 8-personality pool
+// using crypto/rand and re-draws up to 6 times to avoid repeating any of the last 3 combinations.
 func (e *Engine) dealPersonalities() [4]content.Personality {
-	pool := make([]content.Personality, len(e.content.Personalities))
-	copy(pool, e.content.Personalities)
-	// Fisher-Yates shuffle with crypto/rand
-	for i := len(pool) - 1; i > 0; i-- {
-		j := cryptoRandInt(i + 1)
-		pool[i], pool[j] = pool[j], pool[i]
+	e.dealMu.Lock()
+	defer e.dealMu.Unlock()
+
+	var picked [4]content.Personality
+	var sig string
+
+	for attempt := 0; attempt < 6; attempt++ {
+		pool := make([]content.Personality, len(e.content.Personalities))
+		copy(pool, e.content.Personalities)
+		for i := len(pool) - 1; i > 0; i-- {
+			j := cryptoRandInt(i + 1)
+			pool[i], pool[j] = pool[j], pool[i]
+		}
+		picked = [4]content.Personality{pool[0], pool[1], pool[2], pool[3]}
+
+		sortedIDs := []string{picked[0].ID, picked[1].ID, picked[2].ID, picked[3].ID}
+		sort.Strings(sortedIDs)
+		sig = strings.Join(sortedIDs, ",")
+
+		repeated := false
+		for _, prev := range e.recentDeals {
+			if prev == sig {
+				repeated = true
+				break
+			}
+		}
+		if !repeated {
+			break
+		}
 	}
-	return [4]content.Personality{pool[0], pool[1], pool[2], pool[3]}
+
+	e.recentDeals = append(e.recentDeals, sig)
+	if len(e.recentDeals) > 3 {
+		e.recentDeals = e.recentDeals[len(e.recentDeals)-3:]
+	}
+	return picked
 }
 
 func detectLeakers(transcript []PublicMessage, imposterSeat int, secret string, forbidden []string) []int {

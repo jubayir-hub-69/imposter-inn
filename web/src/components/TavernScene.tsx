@@ -4,9 +4,8 @@ import {
   MaskIcon,
   PointingHandIcon,
   ScrollIcon,
-  TavernLanternSvg,
 } from './art/PixelIcons';
-import { MascotSprite } from './art/MascotSprite';
+import { CharacterAvatar } from './art/CharacterAvatar';
 import { tavernAudio } from '../engine/sound';
 import type { MatchViewState, SeatState } from '../engine/matchReducer';
 
@@ -22,7 +21,6 @@ function TypewriterText({ text, seq, speed, paused, onTypingChange }: Typewriter
   const [count, setCount] = useState(0);
 
   useEffect(() => {
-    // Under reduced motion, show text immediately without character-by-character stepping
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setCount(text.length);
       onTypingChange?.(false);
@@ -41,8 +39,8 @@ function TypewriterText({ text, seq, speed, paused, onTypingChange }: Typewriter
     const id = window.setTimeout(() => {
       setCount((c) => {
         const next = Math.min(text.length, c + 1);
-        if (next % 4 === 1) {
-          tavernAudio.playBlip(390 + (seq % 5) * 35);
+        if (next % 5 === 1) {
+          tavernAudio.playBlip(390 + (seq % 5) * 30);
         }
         return next;
       });
@@ -50,7 +48,6 @@ function TypewriterText({ text, seq, speed, paused, onTypingChange }: Typewriter
     return () => window.clearTimeout(id);
   }, [count, text, seq, speed, paused, onTypingChange]);
 
-  // Ghost full-text spacer prevents layout shift while typing out messages (Section 11.9)
   return (
     <span className="typewriter-box">
       <span className="typewriter-ghost" aria-hidden="true">
@@ -88,21 +85,28 @@ function SeatCard({
 
   const suspicionTier =
     seat.suspicion >= 65 ? 'high' : seat.suspicion >= 30 ? 'mid' : 'low';
+  const charName = seat.personality?.name || seat.info.nickname || `Seat ${seat.info.idx + 1}`;
+  const isBYOK = seat.info.source === 'byok';
+  const isDealt = seat.personality !== null;
 
   return (
     <div
-      className={`seat-slot ${positionClass} ${isActive ? 'seat-active' : ''} ${seat.leaked ? 'seat-leaked' : ''}`}
+      className={`seat-slot ${positionClass} ${isActive ? 'seat-active' : ''} ${seat.leaked ? 'seat-leaked' : ''} ${isDealt ? 'seat-dealt' : ''}`}
       data-seat={seat.info.idx}
     >
-      {/* Thought bubble (Spectator mode only; hidden in Detective mode until reveal) */}
+      {/* Thought bubble (Spectator mode only; withheld in Detective mode until reveal) */}
       {showThought && seat.thought && (
-        <div className="thought-bubble" role="note" aria-label={`${seat.info.nickname} private thought`}>
-          <span className="bubble-tag">THOUGHT</span>
+        <div
+          className="thought-bubble"
+          role="note"
+          aria-label={`${charName} private thought`}
+        >
+          <span className="bubble-tag">INNER VOICE</span>
           <p className="bubble-text">{seat.thought.text}</p>
         </div>
       )}
 
-      {/* Speech bubble (plain text only, zero layout shift) */}
+      {/* Speech bubble (parchment style with comic tail, plain text only, zero layout shift) */}
       {seat.speech && (
         <div
           className={`speech-bubble ${isActive ? 'speech-current' : 'speech-recent'} ${seat.speech.isFallback ? 'speech-fallback' : ''}`}
@@ -134,19 +138,22 @@ function SeatCard({
         </div>
       )}
 
-      {/* Character + Plate + Card + Meter */}
+      {/* Character Medallion + Nameplate + Dealable Card + Suspicion Bar */}
       <div className="seat-avatar-row">
         <div className="mascot-pedestal">
-          <MascotSprite
-            mascot={seat.info.mascot}
+          <CharacterAvatar
+            personalityId={seat.personality?.id || seat.info.personalityId || seat.info.mascot}
+            avatarUrl={seat.personality?.avatar || seat.info.avatar}
+            name={charName}
             expression={seat.expression}
             isTalking={isActive && isTyping}
-            size={84}
+            faceDown={!isDealt}
+            size={90}
           />
           {seat.leaked && (
             <div className="bean-splash-tag" role="status">
-              <BeanIcon size={16} />
-              <span>Spilled the beans!</span>
+              <BeanIcon size={15} />
+              <span>Spilled!</span>
             </div>
           )}
         </div>
@@ -155,23 +162,35 @@ function SeatCard({
           <div className="nameplate">
             <div className="nameplate-top">
               <span className="seat-index">P{seat.info.idx + 1}</span>
-              <span className="seat-nickname">{seat.info.nickname}</span>
+              <span className="seat-nickname">{isDealt ? charName : 'Dealing...'}</span>
               {showImposterBadge && seat.isImposter && (
                 <span className="imposter-mask-badge" title="Imposter (spectator view)">
-                  <MaskIcon size={15} />
+                  <MaskIcon size={14} />
                   <span className="sr-only">Imposter</span>
                 </span>
               )}
             </div>
-            <div className="seat-model">{seat.info.label}</div>
+            <div className="seat-model-row">
+              <span className="seat-model">{seat.info.label}</span>
+              {isBYOK && <span className="source-pill-byok">BYOK</span>}
+            </div>
           </div>
 
-          {/* Personality card with flip deal animation */}
-          <div className={`personality-card ${seat.personality ? 'card-flipped' : ''}`}>
+          {/* Flip-dealt ornate personality card */}
+          <div className={`personality-card ${isDealt ? 'card-flipped' : ''}`}>
             <div className="card-inner">
-              <div className="card-face card-back">CARD FACE DOWN</div>
+              <div className="card-face card-back">
+                <img
+                  src="/assets/card-back.webp"
+                  alt=""
+                  width={22}
+                  height={32}
+                  className="mini-card-back-art"
+                />
+                <span>SHUFFLING CARD</span>
+              </div>
               <div className="card-face card-front">
-                <span className="card-label">PERSONA</span>
+                <span className="card-label">DEALT CARD</span>
                 <span className="card-name">
                   {seat.personality ? seat.personality.name : '...'}
                 </span>
@@ -179,7 +198,7 @@ function SeatCard({
             </div>
           </div>
 
-          {/* Suspicion bar (uses transform: scaleX for GPU compositing) */}
+          {/* Suspicion bar (GPU transform: scaleX) */}
           <div className="suspicion-meter" aria-label={`Suspicion ${seat.suspicion}%`}>
             <div className="suspicion-header">
               <span>SUSPICION</span>
@@ -193,7 +212,7 @@ function SeatCard({
             </div>
           </div>
 
-          {/* Pointing hand after suspicion poll */}
+          {/* Pointing hand with confidence pips */}
           {pointingTargetName && (
             <div className="poll-pointer">
               <PointingHandIcon
@@ -201,7 +220,18 @@ function SeatCard({
                 direction={seat.info.idx % 2 === 1 ? 'left' : 'right'}
               />
               <span className="poll-pointer-text">
-                Suspects {pointingTargetName} ({pointingConfidence}/5)
+                Points at {pointingTargetName}
+              </span>
+              <span
+                className="confidence-pips"
+                aria-label={`Confidence ${pointingConfidence} out of 5`}
+              >
+                {[1, 2, 3, 4, 5].map((lvl) => (
+                  <i
+                    key={lvl}
+                    className={lvl <= pointingConfidence ? 'pip-on' : 'pip-off'}
+                  />
+                ))}
               </span>
             </div>
           )}
@@ -233,23 +263,27 @@ export function TavernScene({
   const pollMap = new Map<number, { targetName: string; confidence: number }>();
   if (view.latestPolls.length > 0) {
     for (const p of view.latestPolls) {
-      const targetName = view.seats[p.suspect]?.info.nickname ?? `P${p.suspect + 1}`;
+      const targetSeat = view.seats[p.suspect];
+      const targetName =
+        targetSeat?.personality?.name || targetSeat?.info.nickname || `P${p.suspect + 1}`;
       pollMap.set(p.seat, { targetName, confidence: p.confidence });
     }
   }
 
   return (
     <div className={`tavern-stage ${bannerFlashKey > 0 ? 'lantern-pulse' : ''}`}>
-      {/* Decorative tavern wall props */}
-      <div className="tavern-bg-decor" aria-hidden="true">
-        <div className="lantern-holder lantern-left">
-          <TavernLanternSvg size={32} />
-        </div>
-        <div className="lantern-holder lantern-right">
-          <TavernLanternSvg size={32} />
-        </div>
-        <div className="tavern-shelf-strip" />
-      </div>
+      {/* Real illustrated 16-bit pixel-art tavern interior backdrop (LCP image prioritized) */}
+      <img
+        src="/assets/tavern-bg.webp"
+        alt=""
+        width={1280}
+        height={720}
+        fetchPriority="high"
+        className="tavern-bg-art"
+        aria-hidden="true"
+      />
+      <div className="tavern-bg-vignette" aria-hidden="true" />
+      <div className="tavern-hearth-glow" aria-hidden="true" />
 
       {/* Phase transition banner */}
       <div className="phase-banner-bar" key={bannerFlashKey} role="status" aria-live="polite">
@@ -259,7 +293,7 @@ export function TavernScene({
         <span className="phase-banner-title">{view.phaseBanner}</span>
       </div>
 
-      {/* Round wooden tavern table + 4 seats (non-overlapping top row -> oak centerpiece -> bottom row) */}
+      {/* 4 animated characters seated around the detailed pixel-art round oak table */}
       <div className="tavern-table-arena">
         {/* Top Row: Seats 0 and 1 */}
         <div className="seats-row seats-row-top">
@@ -267,7 +301,7 @@ export function TavernScene({
             const pointer = pollMap.get(idx);
             return (
               <SeatCard
-                key={seat.info.agentId + '-' + idx}
+                key={`${seat.info.idx}-${seat.info.agentId}`}
                 seat={seat}
                 positionClass={SEAT_POSITIONS[idx] ?? 'seat-tl'}
                 isActive={view.activeSeat === idx}
@@ -282,10 +316,17 @@ export function TavernScene({
           })}
         </div>
 
-        {/* Center: Round wooden tabletop with Secret Card + Flying Scroll (never overlapped!) */}
+        {/* Centerpiece: Detailed pixel-art round carved oak tavern table */}
         <div className="oak-table-band">
-          <div className="oak-table-top">
-            <div className="oak-table-ring" aria-hidden="true" />
+          <div className="oak-table-stage">
+            <img
+              src="/assets/oak-table.png"
+              alt="Round carved oak tavern table"
+              width={436}
+              height={379}
+              className="oak-table-art"
+            />
+
             <div className="oak-table-center">
               {showSpoilers && view.roles ? (
                 <div className="center-secret-card">
@@ -300,14 +341,23 @@ export function TavernScene({
                 </div>
               ) : (
                 <div className="center-secret-card center-secret-hidden">
-                  <span className="center-card-tag">DETECTIVE MODE</span>
-                  <strong className="center-card-value">SECRET SEALED</strong>
-                  <span className="center-card-sub">Spot the liar before reveal!</span>
+                  <img
+                    src="/assets/card-back.webp"
+                    alt=""
+                    width={28}
+                    height={42}
+                    className="sealed-card-thumb"
+                  />
+                  <div>
+                    <span className="center-card-tag">DETECTIVE MODE</span>
+                    <strong className="center-card-value">SECRET SEALED</strong>
+                    <span className="center-card-sub">Spot the liar before reveal!</span>
+                  </div>
                 </div>
               )}
             </div>
 
-            {/* Flying question scroll between asker and target */}
+            {/* Flying question scroll cleanly positioned above the tabletop */}
             {view.activeScroll && view.phase === 'questions' && (
               <div
                 key={view.activeScroll.seq}
@@ -327,7 +377,7 @@ export function TavernScene({
             const pointer = pollMap.get(idx);
             return (
               <SeatCard
-                key={seat.info.agentId + '-' + idx}
+                key={`${seat.info.idx}-${seat.info.agentId}`}
                 seat={seat}
                 positionClass={SEAT_POSITIONS[idx] ?? 'seat-bl'}
                 isActive={view.activeSeat === idx}

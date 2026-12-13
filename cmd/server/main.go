@@ -120,6 +120,10 @@ func main() {
 	}
 
 	llmClient := llm.NewClient(cfg, st, logger)
+	if savedProv, err := st.GetSetting(context.Background(), "house_provider"); err == nil && (savedProv == "groq" || savedProv == "openrouter") {
+		_ = llmClient.SetHouseProvider(savedProv)
+		logger.Info("restored saved house provider setting", "house_provider", savedProv)
+	}
 	var provider engine.AgentProvider = llmClient
 	if *scriptedAgents {
 		logger.Warn("running HTTP server with --scripted-agents provider (no external LLM calls)")
@@ -128,19 +132,19 @@ func main() {
 		sp.CauseLeakSeat = 1
 		provider = sp
 	} else {
-		// Validate roster slugs & populate pricing on startup (best-effort; never crashes if catalog unreachable).
+		// Validate OpenRouter house slugs & populate pricing on startup (best-effort; never crashes if catalog unreachable).
 		vctx, vcancel := context.WithTimeout(context.Background(), 10*time.Second)
-		missing, verr := llmClient.ValidateRosterSlugs(vctx, bundle.Roster)
+		missing, verr := llmClient.ValidateRosterSlugs(vctx, bundle.HouseModelsForProvider("openrouter"))
 		vcancel()
 		if verr != nil {
-			logger.Warn("could not validate roster slugs against provider catalog at startup", "err", verr)
+			logger.Warn("could not validate openrouter house slugs against live catalog at startup", "err", verr)
 		} else if len(missing) > 0 {
-			logger.Warn("some roster slugs were not found in live provider catalog", "missing", missing)
+			logger.Warn("some openrouter house slugs were not found in live catalog", "missing", missing)
 		} else {
-			logger.Info("all 8 roster model slugs verified against live catalog")
+			logger.Info("openrouter house model slugs verified against live catalog")
 		}
 		if !llmClient.IsConfigured() {
-			logger.Warn("OPENROUTER_API_KEY is empty; live Deal requests will gracefully return replay fallback until configured")
+			logger.Warn("active house provider API key is empty; house deals will return replay fallback until configured (BYOK 4-seat matches still allowed)", "house_provider", llmClient.HouseProvider())
 		}
 	}
 
@@ -160,6 +164,7 @@ func main() {
 		Store:        st,
 		Engine:       eng,
 		ChainQuery:   chainClient,
+		LLMControl:   llmClient,
 		WebFS:        webassets.DistFS(*webDir),
 		LLMReady:     llmClient.IsConfigured(),
 		ScriptedMode: *scriptedAgents,
@@ -184,6 +189,7 @@ func main() {
 			"addr", addr,
 			"chain_id", cfg.GnoChainID,
 			"realm", cfg.GnoRealmPath,
+			"house_provider", llmClient.HouseProvider(),
 			"llm_ready", llmClient.IsConfigured(),
 			"scripted_mode", *scriptedAgents,
 		)

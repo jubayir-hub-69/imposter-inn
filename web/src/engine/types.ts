@@ -10,15 +10,26 @@ export type MatchPhase =
   | 'settled'
   | 'aborted';
 
-export type MascotId =
-  | 'barkeep_bot'
-  | 'hooded_cat'
-  | 'goggles_tinker'
-  | 'lantern_owl'
-  | 'sleepy_mage'
-  | 'bearded_dwarf'
-  | 'pirate_fox'
-  | 'hooded_bard';
+export type PersonalityId =
+  | 'paranoid_accountant'
+  | 'loud_bluffer'
+  | 'nervous_wreck'
+  | 'noir_detective'
+  | 'pirate_captain'
+  | 'conspiracy_theorist'
+  | 'sleepy_wizard'
+  | 'chaotic_joker';
+
+export type HouseProviderId = 'groq' | 'openrouter';
+
+export type BYOKProviderId =
+  | 'openrouter'
+  | 'groq'
+  | 'grok'
+  | 'gemini'
+  | 'openai'
+  | 'claude'
+  | 'deepseek';
 
 export type ExpressionState =
   | 'neutral'
@@ -30,25 +41,66 @@ export type ExpressionState =
   | 'caught'
   | 'victorious';
 
-export interface RosterAgent {
+export interface PersonalityMeta {
+  id: PersonalityId;
+  name: string;
+  instruction: string;
+  avatar: string;
+  accentColor: string;
+  tagline: string;
+}
+
+export interface HouseModelOption {
   id: string;
   label: string;
   slug: string;
+  provider: HouseProviderId;
   tier: 'strong' | 'contrast';
+  priceNote?: string;
   maxTokens: number;
-  mascot: MascotId;
-  nickname: string;
-  tagline: string;
+  games?: number;
+  winRate?: number;
+  ranked?: boolean;
+}
+
+export interface BYOKModelOption {
+  id: string;
+  label: string;
+  priceNote?: string;
+}
+
+export interface BYOKProviderMeta {
+  id: BYOKProviderId;
+  name: string;
+  keyPlaceholder: string;
+  supportsCustomModel: boolean;
+  models: BYOKModelOption[];
+}
+
+export interface SeatSelection {
+  source: 'house' | 'byok';
+  // House fields
+  agentId?: string;
+  // BYOK fields (apiKey stays in browser memory only; never persisted to storage)
+  provider?: BYOKProviderId;
+  modelId?: string;
+  modelLabel?: string;
+  apiKey?: string;
+  customModel?: boolean;
+  customValidated?: boolean;
 }
 
 export interface SeatInfo {
   idx: number;
   agentId: string;
-  label: string;
-  nickname: string;
-  mascot: MascotId;
+  label: string; // Model display name, e.g. "Llama 3.3 70B" or "Claude Sonnet 5.5 (BYOK)"
+  nickname: string; // Dealt personality name (separate from model)
+  mascot: string; // Personality ID
+  avatar?: string; // Pixel-art portrait URL (/assets/characters/<personalityId>.webp)
+  personalityId?: string;
   source: 'house' | 'byok';
-  tier: 'strong' | 'contrast';
+  provider?: string;
+  tier: string;
 }
 
 export interface MatchCreatedPayload {
@@ -69,6 +121,8 @@ export interface PersonalityDealtPayload {
   personalityId: string;
   name: string;
   text: string;
+  avatar?: string;
+  accentColor?: string;
 }
 
 export interface RolesPayload {
@@ -138,7 +192,7 @@ export interface SettledPayload {
   accused: number;
   insidersWin: boolean;
   votes: number[];
-  txHashes: string[];
+  txHashes: Record<string, string> | string[];
   tableUrl: string;
   explorerUrl: string;
 }
@@ -190,21 +244,24 @@ export interface LeaderboardEntry {
   agentId: string;
   nickname: string;
   modelLabel: string;
-  mascot: MascotId;
-  tier: 'strong' | 'contrast';
+  mascot?: string;
+  tier: string;
   source: 'house' | 'byok';
   games: number;
   wins: number;
   rate: number;
   leaks: number;
+  ranked?: boolean;
 }
 
 export interface PersonalityLeaderboardEntry {
   id: string;
   name: string;
+  avatar?: string;
   games: number;
   wins: number;
   rate: number;
+  ranked?: boolean;
 }
 
 export type ScreenName = 'home' | 'match' | 'leaderboard' | 'replays' | 'about';

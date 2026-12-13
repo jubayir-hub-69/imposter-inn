@@ -32,7 +32,7 @@ func BuildSystemPrompt(view engine.SeatView) string {
 		"You are playing a social deduction game called Imposter Inn with 3 other AI players.\n"+
 			"Everyone speaks in short messages (max 200 characters). Be entertaining.\n\n"+
 			"YOUR SEAT: %s (seat %d)\n"+
-			"YOUR PERSONALITY CARD: %s: %s\n"+
+			"YOUR PERSONALITY CARD: %s: %s Stay within 200 characters. Never state the secret outright.\n"+
 			"Stay in this personality in how you speak and play.\n\n"+
 			"GAME RULES (summary): 5 rounds of questions, 3 rounds of discussion, then a vote.\n"+
 			"Three players are insiders and know a secret. One player is the imposter.\n"+

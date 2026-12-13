@@ -1,4 +1,4 @@
-import { NARRATOR_LINES } from '../data/content';
+import { DEFAULT_NARRATOR_LINES, personalityByIdOrFallback } from '../data/content';
 import type {
   ChainTxPayload,
   ExpressionState,
@@ -29,11 +29,18 @@ export interface SeatThought {
 
 export interface SeatState {
   info: SeatInfo;
-  personality: { id: string; name: string; text: string } | null;
+  personality: {
+    id: string;
+    name: string;
+    text: string;
+    avatar: string;
+    accentColor: string;
+  } | null;
   thought: SeatThought | null;
   speech: SeatSpeech | null;
   suspicion: number; // 0..100
   prevSuspicion: number;
+  rawSuspicionScore: number; // 0..15 sum of confidences
   expression: ExpressionState;
   isImposter: boolean;
   leaked: boolean;
@@ -83,16 +90,33 @@ export interface MatchViewState {
   lastEventSeq: number;
 }
 
-function pickNarrator(key: string, seed: number): string {
-  const arr = NARRATOR_LINES[key];
-  if (!arr || arr.length === 0) return 'Lanterns glow warmly across the tavern table.';
-  return arr[Math.abs(seed) % arr.length];
+function pickNarrator(
+  narratorCatalog: Record<string, string[]>,
+  key: string,
+  seed: number,
+  vars?: { name?: string; round?: number },
+): string {
+  const arr = narratorCatalog[key] || DEFAULT_NARRATOR_LINES[key];
+  if (!arr || arr.length === 0) return 'Lanterns glow warmly across the oak table.';
+  let line = arr[Math.abs(seed) % arr.length];
+  if (vars?.name) {
+    line = line.replaceAll('{name}', vars.name);
+  }
+  if (vars?.round !== undefined) {
+    line = line.replaceAll('{round}', String(vars.round));
+  }
+  return line;
+}
+
+function seatDisplayName(seat: SeatState | undefined, fallbackIdx: number): string {
+  if (!seat) return `Seat ${fallbackIdx + 1}`;
+  return seat.personality?.name || seat.info.nickname || `Seat ${fallbackIdx + 1}`;
 }
 
 function phaseLabel(phase: MatchPhase, round: number): string {
   switch (phase) {
     case 'created':
-      return 'Dealing the cards...';
+      return 'Dealing Personality Cards...';
     case 'questions':
       return `Round ${round || 1} of Questions`;
     case 'discussion':
@@ -102,19 +126,20 @@ function phaseLabel(phase: MatchPhase, round: number): string {
     case 'voting':
       return 'Final Vote!';
     case 'awaiting_reveal':
-      return 'Revealing the Commitment...';
+      return 'Verifying On-Chain Commitment...';
     case 'settled':
       return 'Match Settled On Chain';
     case 'aborted':
       return 'Table Aborted';
     default:
-      return 'At the Tavern Table';
+      return 'At the Oak Table';
   }
 }
 
 export function reduceMatchEvents(
   events: MatchEvent[],
   detectiveOverride: boolean,
+  narratorCatalog: Record<string, string[]> = DEFAULT_NARRATOR_LINES,
 ): MatchViewState {
   const state: MatchViewState = {
     matchId: '',
@@ -125,7 +150,7 @@ export function reduceMatchEvents(
     tableId: null,
     phase: 'created',
     round: 1,
-    phaseBanner: 'Dealing the cards...',
+    phaseBanner: 'Dealing Personality Cards...',
     seats: [],
     roles: null,
     activeSeat: null,
@@ -140,12 +165,11 @@ export function reduceMatchEvents(
     abortedReason: null,
     chainTxs: [],
     transcript: [],
-    narratorText: 'Pull up a stool. The tavern deck is shuffling.',
+    narratorText: 'Pull up a stool. The personality deck is shuffling on the oak table.',
     lastEventType: null,
     lastEventSeq: 0,
   };
 
-  // Pre-scan to see if reveal has arrived in this visible slice
   let hasReveal = false;
   let storedRoles: RolesPayload | null = null;
   for (const ev of events) {
@@ -167,10 +191,7 @@ export function reduceMatchEvents(
         state.realmPath = ev.payload.realmPath;
         state.chainId = ev.payload.chainId;
         state.tableId = ev.payload.tableId ?? null;
-        state.narratorText = pickNarrator(
-          ev.payload.mode === 'chaos' ? 'match_start_chaos' : 'match_start_knowing',
-          ev.seq,
-        );
+        state.narratorText = pickNarrator(narratorCatalog, 'match_start', ev.seq);
         state.transcript.push({
           seq: ev.seq,
           t: ev.t,
@@ -189,6 +210,7 @@ export function reduceMatchEvents(
           speech: null,
           suspicion: 0,
           prevSuspicion: 0,
+          rawSuspicionScore: 0,
           expression: 'neutral',
           isImposter: false,
           leaked: false,
@@ -196,16 +218,33 @@ export function reduceMatchEvents(
           votesReceived: 0,
           fallbackCount: 0,
         }));
+        // Populate initial personality avatar fallback if seat already carries personalityId
+        for (let i = 0; i < state.seats.length; i++) {
+          const s = state.seats[i];
+          if (s.info.personalityId && !s.info.avatar) {
+            s.info.avatar = personalityByIdOrFallback(s.info.personalityId, i).avatar;
+          }
+        }
         break;
       }
 
       case 'personality_dealt': {
         const seat = state.seats[ev.payload.seat];
         if (seat) {
+          const meta = personalityByIdOrFallback(ev.payload.personalityId, ev.payload.seat);
           seat.personality = {
             id: ev.payload.personalityId,
-            name: ev.payload.name,
-            text: ev.payload.text,
+            name: ev.payload.name || meta.name,
+            text: ev.payload.text || meta.instruction,
+            avatar: ev.payload.avatar || meta.avatar,
+            accentColor: ev.payload.accentColor || meta.accentColor,
+          };
+          seat.info = {
+            ...seat.info,
+            nickname: seat.personality.name,
+            mascot: seat.personality.id,
+            avatar: seat.personality.avatar,
+            personalityId: seat.personality.id,
           };
           state.activeSeat = ev.payload.seat;
         }
@@ -229,12 +268,16 @@ export function reduceMatchEvents(
           state.round = ev.payload.round;
         }
         state.phaseBanner = phaseLabel(state.phase, state.round);
-        if (state.phase === 'questions' && state.round === 1) {
-          state.narratorText = pickNarrator('questions_start', ev.seq);
-        } else if (state.phase === 'discussion' && state.round === 1) {
-          state.narratorText = pickNarrator('discussion_start', ev.seq);
+        if (state.phase === 'questions') {
+          state.narratorText = pickNarrator(narratorCatalog, 'questions_phase', ev.seq, {
+            round: state.round || 1,
+          });
+        } else if (state.phase === 'discussion') {
+          state.narratorText = pickNarrator(narratorCatalog, 'discussion_phase', ev.seq, {
+            round: state.round || 1,
+          });
         } else if (state.phase === 'voting') {
-          state.narratorText = pickNarrator('voting_start', ev.seq);
+          state.narratorText = pickNarrator(narratorCatalog, 'voting_phase', ev.seq);
         }
         break;
       }
@@ -243,14 +286,18 @@ export function reduceMatchEvents(
         if (!hideSpoilers) {
           const seat = state.seats[ev.payload.seat];
           if (seat) {
+            const name = seatDisplayName(seat, ev.payload.seat);
             seat.thought = { text: ev.payload.text, seq: ev.seq };
             state.activeSeat = ev.payload.seat;
+            if (ev.payload.text.length >= 75) {
+              state.narratorText = pickNarrator(narratorCatalog, 'long_thought', ev.seq, { name });
+            }
             state.transcript.push({
               seq: ev.seq,
               t: ev.t,
               category: 'thought',
               seat: ev.payload.seat,
-              label: `${seat.info.nickname} (thought)`,
+              label: `${name} (${seat.info.label}) - thought`,
               text: ev.payload.text,
             });
           }
@@ -282,7 +329,7 @@ export function reduceMatchEvents(
             seat: ev.payload.seat,
             to: ev.payload.to,
             round: ev.payload.round,
-            label: `R${ev.payload.round} Q: ${seat.info.nickname} -> ${target ? target.info.nickname : `Seat ${ev.payload.to}`}`,
+            label: `R${ev.payload.round} Q: ${seatDisplayName(seat, ev.payload.seat)} -> ${seatDisplayName(target, ev.payload.to)}`,
             text: ev.payload.text,
           });
         }
@@ -310,7 +357,7 @@ export function reduceMatchEvents(
             seat: ev.payload.seat,
             to: ev.payload.to,
             round: ev.payload.round,
-            label: `R${ev.payload.round} A: ${seat.info.nickname} -> ${asker ? asker.info.nickname : `Seat ${ev.payload.to}`}`,
+            label: `R${ev.payload.round} A: ${seatDisplayName(seat, ev.payload.seat)} -> ${seatDisplayName(asker, ev.payload.to)}`,
             text: ev.payload.text,
           });
         }
@@ -334,7 +381,7 @@ export function reduceMatchEvents(
             category: 'discussion',
             seat: ev.payload.seat,
             round: ev.payload.round,
-            label: `Discuss R${ev.payload.round}: ${seat.info.nickname}`,
+            label: `Discuss R${ev.payload.round}: ${seatDisplayName(seat, ev.payload.seat)}`,
             text: ev.payload.text,
           });
         }
@@ -346,23 +393,48 @@ export function reduceMatchEvents(
         state.pollRound = ev.payload.round;
         state.pollHistory.push(ev.payload);
 
-        // Compute weighted suspicion score 0..100 for each seat (max 3 other voters * 5 conf = 15)
         const scores = [0, 0, 0, 0];
+        const counts = [0, 0, 0, 0];
         for (const p of ev.payload.polls) {
           if (p.suspect >= 0 && p.suspect < 4) {
             scores[p.suspect] += Math.max(1, Math.min(5, p.confidence));
+            counts[p.suspect] += 1;
           }
         }
+
+        let biggestRiseSeat = -1;
+        let biggestRiseDelta = 0;
+        let unanimousSeat = -1;
+
         for (let i = 0; i < state.seats.length; i++) {
+          const prevRaw = state.seats[i].rawSuspicionScore;
+          const delta = scores[i] - prevRaw;
+          if (delta >= 2 && delta > biggestRiseDelta) {
+            biggestRiseDelta = delta;
+            biggestRiseSeat = i;
+          }
+          if (counts[i] >= 3) {
+            unanimousSeat = i;
+          }
           state.seats[i].prevSuspicion = state.seats[i].suspicion;
+          state.seats[i].rawSuspicionScore = scores[i];
           state.seats[i].suspicion = Math.min(100, Math.round((scores[i] / 15) * 100));
         }
 
-        state.narratorText = pickNarrator('poll_rising', ev.seq);
+        if (unanimousSeat >= 0) {
+          state.narratorText = pickNarrator(narratorCatalog, 'poll_unanimous', ev.seq, {
+            name: seatDisplayName(state.seats[unanimousSeat], unanimousSeat),
+          });
+        } else if (biggestRiseSeat >= 0) {
+          state.narratorText = pickNarrator(narratorCatalog, 'suspicion_rising', ev.seq, {
+            name: seatDisplayName(state.seats[biggestRiseSeat], biggestRiseSeat),
+          });
+        }
+
         const summary = ev.payload.polls
           .map((p) => {
-            const fromName = state.seats[p.seat]?.info.nickname ?? `S${p.seat}`;
-            const toName = state.seats[p.suspect]?.info.nickname ?? `S${p.suspect}`;
+            const fromName = seatDisplayName(state.seats[p.seat], p.seat);
+            const toName = seatDisplayName(state.seats[p.suspect], p.suspect);
             return `${fromName} -> ${toName} (${p.confidence}/5)`;
           })
           .join(' | ');
@@ -390,7 +462,7 @@ export function reduceMatchEvents(
           seat: ev.payload.seat,
           to: ev.payload.suspect,
           label: 'Vote Cast',
-          text: `${voter?.info.nickname ?? `Seat ${ev.payload.seat}`} voted for ${suspect?.info.nickname ?? `Seat ${ev.payload.suspect}`}`,
+          text: `${seatDisplayName(voter, ev.payload.seat)} voted for ${seatDisplayName(suspect, ev.payload.suspect)}`,
         });
         break;
       }
@@ -409,14 +481,16 @@ export function reduceMatchEvents(
           }
         }
         if (leakers.length > 0) {
-          state.narratorText = pickNarrator('leak', ev.seq);
+          state.narratorText = pickNarrator(narratorCatalog, 'leak_detected', ev.seq, {
+            name: seatDisplayName(state.seats[leakers[0]], leakers[0]),
+          });
         }
         state.transcript.push({
           seq: ev.seq,
           t: ev.t,
           category: 'system',
           label: 'Reveal Verified',
-          text: `Secret: "${ev.payload.secret}" | Imposter: ${imp?.info.nickname ?? `Seat ${ev.payload.imposterSeat}`} | Commit: ${ev.payload.commit.slice(0, 16)}...`,
+          text: `Secret: "${ev.payload.secret}" | Imposter: ${seatDisplayName(imp, ev.payload.imposterSeat)} (${imp?.info.label ?? ''}) | Commit: ${ev.payload.commit.slice(0, 16)}...`,
         });
         break;
       }
@@ -424,17 +498,21 @@ export function reduceMatchEvents(
       case 'settled': {
         state.settled = ev.payload;
         state.phase = 'settled';
+        const impSeatIdx = state.reveal?.imposterSeat ?? -1;
+        const impName = impSeatIdx >= 0 ? seatDisplayName(state.seats[impSeatIdx], impSeatIdx) : 'the imposter';
+
         state.phaseBanner = ev.payload.insidersWin
           ? 'Insiders Win!'
           : ev.payload.accused === -1
             ? 'Tie Vote - Imposter Survives!'
             : 'The Imposter Fooled the Room!';
+
         if (ev.payload.insidersWin) {
-          state.narratorText = pickNarrator('insiders_win', ev.seq);
+          state.narratorText = pickNarrator(narratorCatalog, 'insiders_win', ev.seq, { name: impName });
         } else if (ev.payload.accused === -1) {
-          state.narratorText = pickNarrator('tie_imposter_win', ev.seq);
+          state.narratorText = pickNarrator(narratorCatalog, 'tie_win', ev.seq, { name: impName });
         } else {
-          state.narratorText = pickNarrator('imposter_win', ev.seq);
+          state.narratorText = pickNarrator(narratorCatalog, 'imposter_win', ev.seq, { name: impName });
         }
         break;
       }
@@ -456,14 +534,15 @@ export function reduceMatchEvents(
       case 'fallback': {
         const seat = state.seats[ev.payload.seat];
         if (seat) seat.fallbackCount += 1;
-        state.narratorText = pickNarrator('fallback', ev.seq);
+        const name = seatDisplayName(seat, ev.payload.seat);
+        state.narratorText = pickNarrator(narratorCatalog, 'fallback_used', ev.seq, { name });
         state.transcript.push({
           seq: ev.seq,
           t: ev.t,
           category: 'system',
           seat: ev.payload.seat,
           label: 'Fallback Used',
-          text: `${seat?.info.nickname ?? `Seat ${ev.payload.seat}`} used fallback ("...") due to ${ev.payload.reason}.`,
+          text: `${name} used fallback ("...") due to ${ev.payload.reason}.`,
         });
         break;
       }

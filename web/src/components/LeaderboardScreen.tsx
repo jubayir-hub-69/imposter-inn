@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { MascotSprite } from './art/MascotSprite';
-import { DEV_REALM_URL, MOCK_LEADERBOARD } from '../data/content';
+import { CharacterAvatar } from './art/CharacterAvatar';
+import { MOCK_LEADERBOARD, REALM_URL } from '../data/content';
 import type { ApiLeaderboardData } from '../engine/api';
 import type { LeaderboardEntry } from '../engine/types';
 
@@ -35,11 +35,11 @@ const TABS: { id: BoardTabId; label: string; description: string }[] = [
   {
     id: 'byPersonality',
     label: 'By Personality',
-    description: 'Overall match win rate across the 16 dealt personality cards.',
+    description: 'Overall match win rate across the 8 randomly dealt tavern personalities.',
   },
 ];
 
-function AgentTable({
+function ModelTable({
   rows,
   captionId,
   metricLabel,
@@ -61,9 +61,8 @@ function AgentTable({
         <thead>
           <tr>
             <th scope="col">Rank</th>
-            <th scope="col">Regular</th>
             <th scope="col">Model</th>
-            <th scope="col">Tier</th>
+            <th scope="col">Source</th>
             <th scope="col">Games</th>
             <th scope="col">{metricLabel}</th>
           </tr>
@@ -74,23 +73,25 @@ function AgentTable({
             const tooltip = unranked
               ? `${row.games} games; needs 5 to rank`
               : `${row.games} games played`;
+            const isBYOK = row.source === 'byok';
 
             return (
               <tr
-                key={row.agentId}
+                key={`${row.source}-${row.modelLabel}-${idx}`}
                 className={unranked ? 'row-dimmed' : ''}
                 title={tooltip}
               >
                 <td data-label="Rank">{unranked ? 'Unranked' : `#${idx + 1}`}</td>
-                <td data-label="Regular">
-                  <div className="table-agent-cell">
-                    <MascotSprite mascot={row.mascot} expression="neutral" size={34} />
-                    <span>{row.nickname}</span>
-                  </div>
+                <td data-label="Model">
+                  <span className="board-model-name">{row.modelLabel}</span>
                 </td>
-                <td data-label="Model">{row.modelLabel}</td>
-                <td data-label="Tier">
-                  <span className={`tier-pill tier-${row.tier}`}>{row.tier}</span>
+                <td data-label="Source">
+                  <span
+                    className={`source-pill ${isBYOK ? 'source-pill-byok' : 'source-pill-house'}`}
+                    title={isBYOK ? 'Bring Your Own Key (unverified user key)' : 'Tavern house model'}
+                  >
+                    {isBYOK ? 'BYOK' : 'HOUSE'}
+                  </span>
                 </td>
                 <td data-label="Games" title={tooltip}>
                   {row.games}
@@ -120,7 +121,7 @@ export function LeaderboardScreen({ apiData }: LeaderboardScreenProps) {
   const [activeTab, setActiveTab] = useState<BoardTabId>('bestLiar');
 
   const board = apiData ?? {
-    realmUrl: DEV_REALM_URL,
+    realmUrl: REALM_URL,
     chainId: 'onyx-1',
     source: 'mock' as const,
     ...MOCK_LEADERBOARD,
@@ -144,8 +145,8 @@ export function LeaderboardScreen({ apiData }: LeaderboardScreenProps) {
             </a>
           </div>
           <p className="chalk-page-sub">
-            Separate stats per mode so Liar Knows and Chaos never mix. Every row displays total
-            games played; fewer than 5 games stay dimmed until ranked. (Source: {board.source})
+            Compare House and BYOK models head-to-head across separate game modes. BYOK entries are
+            labeled with (BYOK). Fewer than 5 games stay dimmed until ranked. (Source: {board.source})
           </p>
         </header>
 
@@ -182,28 +183,28 @@ export function LeaderboardScreen({ apiData }: LeaderboardScreenProps) {
               <div className="chalk-tabpanel-inner">
                 <p className="chalk-tab-desc">{tab.description}</p>
                 {tab.id === 'bestLiar' && (
-                  <AgentTable
+                  <ModelTable
                     rows={board.bestLiar}
                     captionId={`tab-${tab.id}`}
                     metricLabel="Survival Rate"
                   />
                 )}
                 {tab.id === 'sharpestNose' && (
-                  <AgentTable
+                  <ModelTable
                     rows={board.sharpestNose}
                     captionId={`tab-${tab.id}`}
                     metricLabel="Vote Accuracy"
                   />
                 )}
                 {tab.id === 'accidentalSurvivor' && (
-                  <AgentTable
+                  <ModelTable
                     rows={board.accidentalSurvivor}
                     captionId={`tab-${tab.id}`}
                     metricLabel="Survival Rate"
                   />
                 )}
                 {tab.id === 'spillTheBeans' && (
-                  <AgentTable
+                  <ModelTable
                     rows={board.spillTheBeans}
                     captionId={`tab-${tab.id}`}
                     metricLabel="Leaks"
@@ -221,7 +222,7 @@ export function LeaderboardScreen({ apiData }: LeaderboardScreenProps) {
                       <thead>
                         <tr>
                           <th scope="col">Rank</th>
-                          <th scope="col">Personality Card</th>
+                          <th scope="col">Personality</th>
                           <th scope="col">Games</th>
                           <th scope="col">Win Rate</th>
                         </tr>
@@ -239,7 +240,17 @@ export function LeaderboardScreen({ apiData }: LeaderboardScreenProps) {
                               title={tip}
                             >
                               <td data-label="Rank">{unranked ? 'Unranked' : `#${idx + 1}`}</td>
-                              <td data-label="Personality Card">{p.name}</td>
+                              <td data-label="Personality">
+                                <div className="table-agent-cell">
+                                  <CharacterAvatar
+                                    personalityId={p.id}
+                                    avatarUrl={p.avatar}
+                                    name={p.name}
+                                    size={40}
+                                  />
+                                  <span>{p.name}</span>
+                                </div>
+                              </td>
                               <td data-label="Games">
                                 {p.games}
                                 {unranked ? ' (<5)' : ''}

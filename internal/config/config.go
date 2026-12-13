@@ -34,7 +34,10 @@ type Config struct {
 	DealerMnemonic string
 	AgentMnemonics [8]string
 
-	// LLM (OpenRouter)
+	// LLM (House models switchable between groq [default] and openrouter; independent of BYOK)
+	HouseProvider      string
+	GroqAPIKey         string
+	GroqBaseURL        string
 	OpenRouterAPIKey   string
 	OpenRouterBaseURL  string
 	LLMTimeoutSeconds  int
@@ -94,6 +97,9 @@ func Load(dotenvPath string) (*Config, error) {
 		GnoGasWantedDefault:      envInt64("GNO_GAS_WANTED_DEFAULT", 8000000),
 		GnoMinBalanceUgnot:       envInt64("GNO_MIN_BALANCE_UGNOT", 5000000),
 		DealerMnemonic:           envStr("DEALER_MNEMONIC", ""),
+		HouseProvider:            normalizeHouseProvider(envStr("HOUSE_PROVIDER", "groq")),
+		GroqAPIKey:               envStr("GROQ_API_KEY", ""),
+		GroqBaseURL:              envStr("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
 		OpenRouterAPIKey:         envStr("OPENROUTER_API_KEY", ""),
 		OpenRouterBaseURL:        envStr("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
 		LLMTimeoutSeconds:        envInt("LLM_TIMEOUT_SECONDS", 25),
@@ -229,4 +235,13 @@ func envBool(k string, def bool) bool {
 		return def
 	}
 	return v == "true" || v == "1" || v == "yes"
+}
+
+func normalizeHouseProvider(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "openrouter":
+		return "openrouter"
+	default:
+		return "groq"
+	}
 }

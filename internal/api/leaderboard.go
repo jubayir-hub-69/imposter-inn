@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -54,7 +55,7 @@ type LeaderboardRow struct {
 	ModelLabel string `json:"modelLabel"`
 	Mascot     string `json:"mascot"`
 	Tier       string `json:"tier"`
-	Source     string `json:"source"`
+	Source     string `json:"source"` // "house" | "byok"
 	Games      int    `json:"games"`
 	Wins       int    `json:"wins"`
 	Rate       int    `json:"rate"`
@@ -65,6 +66,7 @@ type LeaderboardRow struct {
 type PersonalityLeaderboardRow struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
+	Avatar string `json:"avatar"`
 	Games  int    `json:"games"`
 	Wins   int    `json:"wins"`
 	Rate   int    `json:"rate"`
@@ -234,7 +236,7 @@ func sortLeaderboardRows(rows []LeaderboardRow, byLeaks bool) {
 			if rows[i].Games != rows[j].Games {
 				return rows[i].Games > rows[j].Games
 			}
-			return rows[i].AgentID < rows[j].AgentID
+			return rows[i].ModelLabel < rows[j].ModelLabel
 		}
 		if rows[i].Ranked != rows[j].Ranked {
 			return rows[i].Ranked
@@ -245,44 +247,108 @@ func sortLeaderboardRows(rows []LeaderboardRow, byLeaks bool) {
 		if rows[i].Games != rows[j].Games {
 			return rows[i].Games > rows[j].Games
 		}
-		return rows[i].AgentID < rows[j].AgentID
+		return rows[i].ModelLabel < rows[j].ModelLabel
 	})
 }
 
+func formatBoardModelLabel(label, source string) string {
+	lbl := strings.TrimSpace(label)
+	if lbl == "" {
+		lbl = "Unknown Model"
+	}
+	if source == "byok" && !strings.HasSuffix(strings.ToUpper(lbl), "(BYOK)") {
+		return lbl + " (BYOK)"
+	}
+	return lbl
+}
+
+// buildLeaderboardResponse merges ALL on-chain model stats (both House AND BYOK models!)
+// together with active house models so BYOK entries like "Claude Opus (BYOK)" always appear.
 func buildLeaderboardResponse(
 	bundle *content.Bundle,
-	agentStats []OnChainAgentStats,
+	activeHouseProvider string,
+	modelStats []OnChainAgentStats,
 	persStats []OnChainPersonalityStats,
 	realmURL, realmPath, chainID, source string,
 ) LeaderboardResponse {
 	const minGames = 5
 
-	byAgent := make(map[string]OnChainAgentStats, len(agentStats))
-	for _, s := range agentStats {
-		byAgent[s.Key] = s
+	type mergedEntry struct {
+		id         string
+		modelLabel string
+		tier       string
+		source     string
+		stats      OnChainAgentStats
 	}
 
-	bestLiar := make([]LeaderboardRow, 0, len(bundle.Roster))
-	sharpestNose := make([]LeaderboardRow, 0, len(bundle.Roster))
-	accSurvivor := make([]LeaderboardRow, 0, len(bundle.Roster))
-	spillBeans := make([]LeaderboardRow, 0, len(bundle.Roster))
+	entriesByKey := make(map[string]*mergedEntry)
 
-	for _, a := range bundle.Roster {
-		st := byAgent[a.ID]
-		src := st.Source
-		if src == "" {
+	// 1. Seed with active house models so new deployments still list available house models at 0 games.
+	houseModels := bundle.HouseModelsForProvider(activeHouseProvider)
+	houseMetaByLabel := make(map[string]content.AgentSpec)
+	for _, cat := range bundle.HouseProviders {
+		for _, m := range cat.Models {
+			houseMetaByLabel[strings.ToLower(m.Label)] = m
+		}
+	}
+	for _, m := range houseModels {
+		k := strings.ToLower(m.Label) + "|house"
+		entriesByKey[k] = &mergedEntry{
+			id:         m.ID,
+			modelLabel: m.Label,
+			tier:       m.Tier,
+			source:     "house",
+		}
+	}
+
+	// 2. Overlay EVERY on-chain model entry (House AND BYOK) so no BYOK model is ever dropped.
+	for _, st := range modelStats {
+		src := strings.ToLower(strings.TrimSpace(st.Source))
+		if src != "byok" {
 			src = "house"
 		}
+		displayLabel := formatBoardModelLabel(st.Label, src)
+		k := strings.ToLower(displayLabel) + "|" + src
+
+		if existing, ok := entriesByKey[k]; ok {
+			existing.stats = st
+			continue
+		}
+		tier := "byok"
+		id := st.Key
+		if src == "house" {
+			if meta, ok := houseMetaByLabel[strings.ToLower(st.Label)]; ok {
+				tier = meta.Tier
+				id = meta.ID
+			} else {
+				tier = "house"
+			}
+		}
+		entriesByKey[k] = &mergedEntry{
+			id:         id,
+			modelLabel: displayLabel,
+			tier:       tier,
+			source:     src,
+			stats:      st,
+		}
+	}
+
+	bestLiar := make([]LeaderboardRow, 0, len(entriesByKey))
+	sharpestNose := make([]LeaderboardRow, 0, len(entriesByKey))
+	accSurvivor := make([]LeaderboardRow, 0, len(entriesByKey))
+	spillBeans := make([]LeaderboardRow, 0, len(entriesByKey))
+
+	for _, e := range entriesByKey {
+		st := e.stats
 		totalLeaks := st.Knowing.Leaks + st.Chaos.Leaks
 		totalGames := st.Knowing.Games + st.Chaos.Games
 
 		bestLiar = append(bestLiar, LeaderboardRow{
-			AgentID:    a.ID,
-			Nickname:   a.Nickname,
-			ModelLabel: a.Label,
-			Mascot:     a.Mascot,
-			Tier:       a.Tier,
-			Source:     src,
+			AgentID:    e.id,
+			Nickname:   e.modelLabel,
+			ModelLabel: e.modelLabel,
+			Tier:       e.tier,
+			Source:     e.source,
 			Games:      st.Knowing.ImposterGames,
 			Wins:       st.Knowing.ImposterSurvived,
 			Rate:       pctInt(st.Knowing.ImposterSurvived, st.Knowing.ImposterGames),
@@ -291,12 +357,11 @@ func buildLeaderboardResponse(
 		})
 
 		sharpestNose = append(sharpestNose, LeaderboardRow{
-			AgentID:    a.ID,
-			Nickname:   a.Nickname,
-			ModelLabel: a.Label,
-			Mascot:     a.Mascot,
-			Tier:       a.Tier,
-			Source:     src,
+			AgentID:    e.id,
+			Nickname:   e.modelLabel,
+			ModelLabel: e.modelLabel,
+			Tier:       e.tier,
+			Source:     e.source,
 			Games:      st.Chaos.TotalVotes,
 			Wins:       st.Chaos.CorrectVotes,
 			Rate:       pctInt(st.Chaos.CorrectVotes, st.Chaos.TotalVotes),
@@ -305,12 +370,11 @@ func buildLeaderboardResponse(
 		})
 
 		accSurvivor = append(accSurvivor, LeaderboardRow{
-			AgentID:    a.ID,
-			Nickname:   a.Nickname,
-			ModelLabel: a.Label,
-			Mascot:     a.Mascot,
-			Tier:       a.Tier,
-			Source:     src,
+			AgentID:    e.id,
+			Nickname:   e.modelLabel,
+			ModelLabel: e.modelLabel,
+			Tier:       e.tier,
+			Source:     e.source,
 			Games:      st.Chaos.ImposterGames,
 			Wins:       st.Chaos.ImposterSurvived,
 			Rate:       pctInt(st.Chaos.ImposterSurvived, st.Chaos.ImposterGames),
@@ -319,12 +383,11 @@ func buildLeaderboardResponse(
 		})
 
 		spillBeans = append(spillBeans, LeaderboardRow{
-			AgentID:    a.ID,
-			Nickname:   a.Nickname,
-			ModelLabel: a.Label,
-			Mascot:     a.Mascot,
-			Tier:       a.Tier,
-			Source:     src,
+			AgentID:    e.id,
+			Nickname:   e.modelLabel,
+			ModelLabel: e.modelLabel,
+			Tier:       e.tier,
+			Source:     e.source,
 			Games:      totalGames,
 			Wins:       st.Knowing.InsiderWins + st.Knowing.ImposterSurvived + st.Chaos.InsiderWins + st.Chaos.ImposterSurvived,
 			Rate:       pctInt(totalLeaks, totalGames),
@@ -338,11 +401,6 @@ func buildLeaderboardResponse(
 	sortLeaderboardRows(accSurvivor, false)
 	sortLeaderboardRows(spillBeans, true)
 
-	pName := make(map[string]string, len(bundle.Personalities))
-	for _, p := range bundle.Personalities {
-		pName[p.ID] = p.Name
-	}
-
 	pMap := make(map[string]OnChainPersonalityStats, len(persStats))
 	for _, ps := range persStats {
 		pMap[ps.PersonalityID] = ps
@@ -353,13 +411,10 @@ func buildLeaderboardResponse(
 		ps := pMap[p.ID]
 		games := ps.Knowing.Games + ps.Chaos.Games
 		wins := ps.Knowing.InsiderWins + ps.Knowing.ImposterSurvived + ps.Chaos.InsiderWins + ps.Chaos.ImposterSurvived
-		name := pName[p.ID]
-		if name == "" {
-			name = p.ID
-		}
 		byPers = append(byPers, PersonalityLeaderboardRow{
 			ID:     p.ID,
-			Name:   name,
+			Name:   p.Name,
+			Avatar: p.Avatar,
 			Games:  games,
 			Wins:   wins,
 			Rate:   pctInt(wins, games),

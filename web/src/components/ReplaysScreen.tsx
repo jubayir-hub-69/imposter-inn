@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { MascotSprite } from './art/MascotSprite';
+import { CharacterAvatar } from './art/CharacterAvatar';
 import type { ApiReplaySummary } from '../engine/api';
 import type { MatchMode, MockFixtureFile } from '../engine/types';
 
@@ -117,9 +117,15 @@ export function ReplaysScreen({
 
                 <div className="replay-seats-strip">
                   {seats.map((s) => (
-                    <div key={s.agentId} className="replay-mini-seat" title={`${s.nickname} (${s.label})`}>
-                      <MascotSprite mascot={s.mascot} expression="neutral" size={44} />
-                      <span>{s.nickname.split(' ')[0]}</span>
+                    <div key={`${s.idx}-${s.agentId}`} className="replay-mini-seat" title={`${s.nickname} (${s.label})`}>
+                      <CharacterAvatar
+                        personalityId={s.personalityId || s.mascot}
+                        avatarUrl={s.avatar}
+                        name={s.nickname}
+                        size={48}
+                      />
+                      <span>{s.nickname}</span>
+                      <small>{s.label}</small>
                     </div>
                   ))}
                 </div>

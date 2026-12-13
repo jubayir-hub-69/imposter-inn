@@ -6,8 +6,17 @@ import { MatchScreen } from './components/MatchScreen';
 import { LeaderboardScreen } from './components/LeaderboardScreen';
 import { ReplaysScreen } from './components/ReplaysScreen';
 import { AboutScreen } from './components/AboutScreen';
+import { SettingsModal } from './components/SettingsModal';
 import { SoundToggleIcon, TavernLanternSvg } from './components/art/PixelIcons';
-import { DEV_REALM_URL, EXPLORER_BASE_URL, ONYX_CHAIN_ID, ROSTER } from './data/content';
+import {
+  DEFAULT_BYOK_PROVIDERS,
+  DEFAULT_NARRATOR_LINES,
+  EXPLORER_BASE_URL,
+  HOUSE_MODELS_BY_PROVIDER,
+  ONYX_CHAIN_ID,
+  PERSONALITIES,
+  REALM_URL,
+} from './data/content';
 import {
   createLiveMatch,
   fetchApiLeaderboard,
@@ -17,44 +26,105 @@ import {
   fetchAppConfig,
   type ApiLeaderboardData,
   type ApiReplaySummary,
-  type ApiRosterAgent,
   type PublicAppConfig,
 } from './engine/api';
 import { tavernAudio } from './engine/sound';
 import type {
+  BYOKProviderMeta,
+  HouseModelOption,
+  HouseProviderId,
   MatchEvent,
   MatchMode,
   MockFixtureFile,
+  PersonalityMeta,
   ScreenName,
+  SeatSelection,
 } from './engine/types';
 
 const KNOWING_FIXTURE = knowingFixtureRaw as unknown as MockFixtureFile;
 const CHAOS_FIXTURE = chaosFixtureRaw as unknown as MockFixtureFile;
 const ALL_FIXTURES: MockFixtureFile[] = [KNOWING_FIXTURE, CHAOS_FIXTURE];
 
-function remapFixtureSeats(fixture: MockFixtureFile, selectedIds: string[]): MatchEvent[] {
-  if (selectedIds.length !== 4) return fixture.events;
-  const chosen = selectedIds
-    .map((id) => ROSTER.find((r) => r.id === id))
-    .filter((r): r is (typeof ROSTER)[number] => Boolean(r));
-  if (chosen.length !== 4) return fixture.events;
+function defaultHouseSeats(models: HouseModelOption[]): SeatSelection[] {
+  return [0, 1, 2, 3].map((idx) => ({
+    source: 'house',
+    agentId: models[idx % models.length]?.id || '',
+  }));
+}
+
+function shufflePersonalities(pool: PersonalityMeta[]): PersonalityMeta[] {
+  const copy = [...pool];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy.slice(0, 4);
+}
+
+function remapFixtureForStandaloneDeal(
+  fixture: MockFixtureFile,
+  seats: SeatSelection[],
+  houseModels: HouseModelOption[],
+  personalities: PersonalityMeta[],
+): MatchEvent[] {
+  const dealt = shufflePersonalities(personalities.length >= 4 ? personalities : PERSONALITIES);
 
   return fixture.events.map((ev) => {
-    if (ev.type !== 'seats_assigned') return ev;
-    return {
-      ...ev,
-      payload: {
-        seats: chosen.map((agent, idx) => ({
-          idx,
-          agentId: agent.id,
-          label: agent.label,
-          nickname: agent.nickname,
-          mascot: agent.mascot,
-          source: 'house',
-          tier: agent.tier,
-        })),
-      },
-    };
+    if (ev.type === 'seats_assigned') {
+      return {
+        ...ev,
+        payload: {
+          seats: seats.map((sel, idx) => {
+            const p = dealt[idx];
+            if (sel.source === 'byok') {
+              const rawLbl = (sel.modelLabel || sel.modelId || 'BYOK Model').trim();
+              const label = rawLbl.toUpperCase().endsWith('(BYOK)') ? rawLbl : `${rawLbl} (BYOK)`;
+              return {
+                idx,
+                agentId: `byok-${sel.provider || 'custom'}-${idx}`,
+                label,
+                nickname: p.name,
+                mascot: p.id,
+                avatar: p.avatar,
+                personalityId: p.id,
+                source: 'byok' as const,
+                provider: sel.provider,
+                tier: 'byok',
+              };
+            }
+            const hm = houseModels.find((m) => m.id === sel.agentId) ?? houseModels[idx % houseModels.length];
+            return {
+              idx,
+              agentId: hm?.id || `house-${idx}`,
+              label: hm?.label || 'House Model',
+              nickname: p.name,
+              mascot: p.id,
+              avatar: p.avatar,
+              personalityId: p.id,
+              source: 'house' as const,
+              provider: hm?.provider || 'groq',
+              tier: hm?.tier || 'strong',
+            };
+          }),
+        },
+      };
+    }
+    if (ev.type === 'personality_dealt') {
+      const p = dealt[ev.payload.seat];
+      if (!p) return ev;
+      return {
+        ...ev,
+        payload: {
+          seat: ev.payload.seat,
+          personalityId: p.id,
+          name: p.name,
+          text: p.instruction,
+          avatar: p.avatar,
+          accentColor: p.accentColor,
+        },
+      };
+    }
+    return ev;
   });
 }
 
@@ -71,12 +141,23 @@ export function App() {
   const initialMock = useMemo(() => readInitialUrlMock(), []);
 
   const [screen, setScreen] = useState<ScreenName>(initialMock ? 'match' : 'home');
-  const [selectedIds, setSelectedIds] = useState<string[]>([
-    ROSTER[0].id,
-    ROSTER[1].id,
-    ROSTER[2].id,
-    ROSTER[3].id,
-  ]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Independent House Provider state (defaults to Groq; affects ONLY house seats, never BYOK!)
+  const [houseProvider, setHouseProvider] = useState<HouseProviderId>('groq');
+  const [houseProvidersReady, setHouseProvidersReady] = useState<Record<HouseProviderId, boolean>>({
+    groq: false,
+    openrouter: false,
+  });
+  const [houseModels, setHouseModels] = useState<HouseModelOption[]>(HOUSE_MODELS_BY_PROVIDER.groq);
+  const [byokProviders, setByokProviders] = useState<BYOKProviderMeta[]>(DEFAULT_BYOK_PROVIDERS);
+  const [personalities, setPersonalities] = useState<PersonalityMeta[]>(PERSONALITIES);
+  const [narratorCatalog, setNarratorCatalog] =
+    useState<Record<string, string[]>>(DEFAULT_NARRATOR_LINES);
+
+  const [seats, setSeats] = useState<SeatSelection[]>(() =>
+    defaultHouseSeats(HOUSE_MODELS_BY_PROVIDER.groq),
+  );
   const [mode, setMode] = useState<MatchMode>('knowing');
   const [detective, setDetective] = useState<boolean>(initialMock?.detective ?? false);
   const [activeMatchTitle, setActiveMatchTitle] = useState<string>(
@@ -90,13 +171,32 @@ export function App() {
   const [matchNonce, setMatchNonce] = useState(0);
   const [muted, setMuted] = useState(() => tavernAudio.isMuted());
 
-  // Live backend state (null when running standalone Vite without Go server)
   const [appConfig, setAppConfig] = useState<PublicAppConfig | null>(null);
-  const [apiRoster, setApiRoster] = useState<ApiRosterAgent[] | null>(null);
   const [apiLeaderboard, setApiLeaderboard] = useState<ApiLeaderboardData | null>(null);
   const [apiReplays, setApiReplays] = useState<ApiReplaySummary[]>([]);
   const [dealBlocked, setDealBlocked] = useState<{ reason: string; replaySuggestion: string } | null>(null);
   const [isDealing, setIsDealing] = useState(false);
+
+  const applyHouseCatalog = useCallback(
+    (nextProvider: HouseProviderId, nextModels: HouseModelOption[]) => {
+      setHouseProvider(nextProvider);
+      const validModels = nextModels.length > 0 ? nextModels : HOUSE_MODELS_BY_PROVIDER[nextProvider];
+      setHouseModels(validModels);
+      // Update ONLY house seats whose model ID isn't in the newly active house catalog.
+      // NEVER touch BYOK seats!
+      setSeats((prev) =>
+        prev.map((s, idx) => {
+          if (s.source === 'byok') return s;
+          if (validModels.some((m) => m.id === s.agentId)) return s;
+          return {
+            source: 'house',
+            agentId: validModels[idx % validModels.length]?.id || '',
+          };
+        }),
+      );
+    },
+    [],
+  );
 
   const refreshLiveData = useCallback(async () => {
     const [cfg, roster, board, reps] = await Promise.all([
@@ -107,6 +207,18 @@ export function App() {
     ]);
     if (cfg) {
       setAppConfig(cfg);
+      if (cfg.houseProvidersReady) {
+        setHouseProvidersReady(cfg.houseProvidersReady);
+      }
+      if (cfg.byokProviders && cfg.byokProviders.length > 0) {
+        setByokProviders(cfg.byokProviders);
+      }
+      if (cfg.personalities && cfg.personalities.length === 8) {
+        setPersonalities(cfg.personalities);
+      }
+      if (cfg.narrator) {
+        setNarratorCatalog(cfg.narrator);
+      }
       if (cfg.killSwitch) {
         setDealBlocked({
           reason: 'Live deals are currently paused. Watch a featured on-chain replay!',
@@ -114,10 +226,14 @@ export function App() {
         });
       }
     }
-    if (roster) setApiRoster(roster);
+    if (roster) {
+      applyHouseCatalog(roster.houseProvider, roster.models);
+    } else if (cfg?.houseProvider) {
+      applyHouseCatalog(cfg.houseProvider, HOUSE_MODELS_BY_PROVIDER[cfg.houseProvider]);
+    }
     if (board) setApiLeaderboard(board);
     if (reps) setApiReplays(reps);
-  }, []);
+  }, [applyHouseCatalog]);
 
   useEffect(() => {
     if (initialMock) return;
@@ -135,38 +251,54 @@ export function App() {
     document.title = names[screen];
   }, [screen, activeMatchTitle]);
 
-  const handleToggleAgent = useCallback((agentId: string) => {
+  const handleUpdateSeat = useCallback((seatIdx: number, next: SeatSelection) => {
     setDealBlocked(null);
-    setSelectedIds((prev) => {
-      if (prev.includes(agentId)) {
-        return prev.filter((id) => id !== agentId);
-      }
-      if (prev.length >= 4) {
-        return [...prev.slice(1), agentId];
-      }
-      return [...prev, agentId];
-    });
+    setSeats((prev) => prev.map((s, i) => (i === seatIdx ? next : s)));
   }, []);
 
-  const handleRandomFour = useCallback(() => {
+  const handleRandomFourHouse = useCallback(() => {
     setDealBlocked(null);
-    const copy = [...ROSTER];
-    for (let i = copy.length - 1; i > 0; i--) {
+    const pool = [...houseModels];
+    for (let i = pool.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
-      [copy[i], copy[j]] = [copy[j], copy[i]];
+      [pool[i], pool[j]] = [pool[j], pool[i]];
     }
-    setSelectedIds(copy.slice(0, 4).map((a) => a.id));
-  }, []);
+    setSeats([0, 1, 2, 3].map((idx) => ({
+      source: 'house',
+      agentId: pool[idx % pool.length]?.id || '',
+    })));
+  }, [houseModels]);
+
+  const handleHouseProviderChanged = useCallback(
+    async (next: HouseProviderId, readyMap?: Record<HouseProviderId, boolean>) => {
+      setDealBlocked(null);
+      if (readyMap) {
+        setHouseProvidersReady(readyMap);
+      }
+      if (appConfig) {
+        const roster = await fetchApiRoster();
+        if (roster) {
+          applyHouseCatalog(roster.houseProvider, roster.models);
+        } else {
+          applyHouseCatalog(next, HOUSE_MODELS_BY_PROVIDER[next]);
+        }
+        const cfg = await fetchAppConfig();
+        if (cfg) setAppConfig(cfg);
+      } else {
+        applyHouseCatalog(next, HOUSE_MODELS_BY_PROVIDER[next]);
+      }
+    },
+    [appConfig, applyHouseCatalog],
+  );
 
   const handleDeal = useCallback(async () => {
     tavernAudio.unlock();
     tavernAudio.playBell();
     setDealBlocked(null);
 
-    // If Go server is connected, create a real on-chain match via POST /api/matches!
     if (appConfig) {
       setIsDealing(true);
-      const res = await createLiveMatch(mode, selectedIds, detective);
+      const res = await createLiveMatch(mode, seats, detective);
       setIsDealing(false);
 
       if (res.ok) {
@@ -198,7 +330,7 @@ export function App() {
 
     // Standalone Vite mock mode (no backend running)
     const base = mode === 'chaos' ? CHAOS_FIXTURE : KNOWING_FIXTURE;
-    const remapped = remapFixtureSeats(base, selectedIds);
+    const remapped = remapFixtureForStandaloneDeal(base, seats, houseModels, personalities);
     setActiveLiveMatchId(undefined);
     setActiveIsMock(true);
     setActiveMatchTitle(
@@ -207,7 +339,7 @@ export function App() {
     setActiveEvents(remapped);
     setMatchNonce((n) => n + 1);
     setScreen('match');
-  }, [appConfig, apiReplays, mode, selectedIds, detective]);
+  }, [appConfig, apiReplays, mode, seats, detective, houseModels, personalities]);
 
   const handleWatchFixture = useCallback((fixtureId: string, detectiveOverride?: boolean) => {
     tavernAudio.unlock();
@@ -224,24 +356,27 @@ export function App() {
     setScreen('match');
   }, []);
 
-  const handleWatchApiReplay = useCallback(async (matchId: string, detectiveOverride?: boolean) => {
-    tavernAudio.unlock();
-    tavernAudio.playBell();
-    const detail = await fetchApiReplayDetail(matchId);
-    if (!detail || !detail.events || detail.events.length === 0) {
-      handleWatchFixture('mock-knowing-001', detectiveOverride);
-      return;
-    }
-    if (detectiveOverride !== undefined) {
-      setDetective(detectiveOverride);
-    }
-    setActiveLiveMatchId(undefined);
-    setActiveIsMock(false);
-    setActiveMatchTitle(`On-Chain Table #${detail.match.tableId} Replay`);
-    setActiveEvents(detail.events);
-    setMatchNonce((n) => n + 1);
-    setScreen('match');
-  }, [handleWatchFixture]);
+  const handleWatchApiReplay = useCallback(
+    async (matchId: string, detectiveOverride?: boolean) => {
+      tavernAudio.unlock();
+      tavernAudio.playBell();
+      const detail = await fetchApiReplayDetail(matchId);
+      if (!detail || !detail.events || detail.events.length === 0) {
+        handleWatchFixture('mock-knowing-001', detectiveOverride);
+        return;
+      }
+      if (detectiveOverride !== undefined) {
+        setDetective(detectiveOverride);
+      }
+      setActiveLiveMatchId(undefined);
+      setActiveIsMock(false);
+      setActiveMatchTitle(`On-Chain Table #${detail.match.tableId} Replay`);
+      setActiveEvents(detail.events);
+      setMatchNonce((n) => n + 1);
+      setScreen('match');
+    },
+    [handleWatchFixture],
+  );
 
   const handleToggleMute = () => {
     const next = tavernAudio.toggleMute();
@@ -283,6 +418,14 @@ export function App() {
 
             <button
               type="button"
+              className="nav-link-btn nav-settings-btn"
+              onClick={() => setSettingsOpen(true)}
+            >
+              Settings
+            </button>
+
+            <button
+              type="button"
               className="btn-tavern-icon"
               onClick={handleToggleMute}
               aria-label={muted ? 'Unmute sound effects' : 'Mute sound effects'}
@@ -297,18 +440,21 @@ export function App() {
       <main className={screen === 'match' ? 'main-match' : 'main-tavern'}>
         {screen === 'home' && (
           <HomeScreen
-            selectedIds={selectedIds}
+            seats={seats}
+            houseProvider={houseProvider}
+            houseModels={houseModels}
+            byokProviders={byokProviders}
+            personalities={personalities}
             mode={mode}
             detective={detective}
             replays={ALL_FIXTURES}
             apiReplays={apiReplays}
-            apiRoster={apiRoster}
             apiLeaderboard={apiLeaderboard}
             appConfig={appConfig}
             dealBlocked={dealBlocked}
             isDealing={isDealing}
-            onToggleAgent={handleToggleAgent}
-            onRandomFour={handleRandomFour}
+            onUpdateSeat={handleUpdateSeat}
+            onRandomFourHouse={handleRandomFourHouse}
             onModeChange={(m) => {
               setMode(m);
               setDealBlocked(null);
@@ -318,6 +464,7 @@ export function App() {
             onWatchFixture={handleWatchFixture}
             onWatchApiReplay={(id, det) => void handleWatchApiReplay(id, det)}
             onNavigate={setScreen}
+            onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
 
@@ -327,7 +474,8 @@ export function App() {
             title={activeMatchTitle}
             allEvents={activeEvents}
             liveMatchId={activeLiveMatchId}
-            realmUrl={appConfig?.realmUrl || DEV_REALM_URL}
+            narratorCatalog={narratorCatalog}
+            realmUrl={appConfig?.realmUrl || REALM_URL}
             explorerBaseUrl={appConfig?.explorerUrl || EXPLORER_BASE_URL}
             chainId={appConfig?.chainId || ONYX_CHAIN_ID}
             detectiveInitial={detective}
@@ -355,6 +503,16 @@ export function App() {
 
         {screen === 'about' && <AboutScreen appConfig={appConfig} />}
       </main>
+
+      <SettingsModal
+        open={settingsOpen}
+        houseProvider={houseProvider}
+        houseProvidersReady={houseProvidersReady}
+        canSwitchHouseProvider={appConfig?.canSwitchHouseProvider ?? true}
+        backendConnected={Boolean(appConfig)}
+        onHouseProviderChanged={(next, ready) => void handleHouseProviderChanged(next, ready)}
+        onClose={() => setSettingsOpen(false)}
+      />
     </div>
   );
 }
