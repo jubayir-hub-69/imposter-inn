@@ -24,7 +24,7 @@ sudo chown -R imposterinn:imposterinn /opt/imposterinn /var/lib/imposterinn /var
 
 ## 3. Secrets File (`chmod 600` Outside the Repo)
 
-Copy `.env.example` to `/etc/imposterinn/env`, fill in production values (`PUBLIC_BASE_URL`, `ALLOWED_ORIGIN`, `SESSION_SECRET`, `ADMIN_TOKEN`, `DB_PATH=/var/lib/imposterinn/imposterinn.sqlite`, testnet mnemonics, `OPENROUTER_API_KEY`), and lock permissions:
+Copy `.env.example` to `/etc/imposterinn/env`, fill in production values (`PUBLIC_BASE_URL`, `ALLOWED_ORIGIN`, `SESSION_SECRET`, `ADMIN_TOKEN`, `DB_PATH=/var/lib/imposterinn/imposterinn.sqlite`, Gno.land signer mnemonics, `GNO_REALM_PATH`, and `GROQ_API_KEY` for the default `HOUSE_PROVIDER=groq` and/or `OPENROUTER_API_KEY` for `HOUSE_PROVIDER=openrouter`), and lock permissions:
 
 ```bash
 sudo chmod 600 /etc/imposterinn/env
@@ -74,7 +74,7 @@ Point an external uptime monitor (such as UptimeRobot or Better Stack) at `https
 
 ## 7. Pre-Launch Seeding (30+ Matches)
 
-Once `OPENROUTER_API_KEY` is configured and verified on 1-3 test matches:
+Once your active House provider key (`GROQ_API_KEY` for `HOUSE_PROVIDER=groq`, or `OPENROUTER_API_KEY` for `HOUSE_PROVIDER=openrouter`) is configured and verified on 1-3 live matches:
 
 ```bash
 ./scripts/seed_matches.sh --count 30 --env /etc/imposterinn/env --base-url http://127.0.0.1:8080

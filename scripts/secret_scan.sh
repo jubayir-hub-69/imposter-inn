@@ -41,10 +41,10 @@ fi
 
 # 2. Scan for high-risk secret patterns
 for f in "${FILES[@]}"; do
-  # OpenRouter / OpenAI / Anthropic / GitHub / AWS key prefixes
-  if grep -nE '(sk-or-v1-[A-Za-z0-9]{20,}|sk-or-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16})' "$f" >/dev/null 2>&1; then
+  # OpenRouter / Groq / xAI / Google AI / OpenAI / Anthropic / GitHub / AWS key prefixes
+  if grep -nE '(sk-or-v1-[A-Za-z0-9]{20,}|sk-or-[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}|sk-proj-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16})' "$f" >/dev/null 2>&1; then
     echo "SECRET SCAN FAILED: API key pattern found in $f"
-    grep -nE '(sk-or-v1-[A-Za-z0-9]{20,}|sk-or-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16})' "$f" | sed -E 's/(sk-or-v1-|sk-or-|sk-proj-|sk-ant-|ghp_|github_pat_|AKIA)[A-Za-z0-9_-]+/\1<REDACTED>/g'
+    grep -nE '(sk-or-v1-[A-Za-z0-9]{20,}|sk-or-[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}|sk-proj-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16})' "$f" | sed -E 's/(sk-or-v1-|sk-or-|gsk_|xai-|AIza|sk-proj-|sk-ant-|ghp_|github_pat_|AKIA)[A-Za-z0-9_-]+/\1<REDACTED>/g'
     FOUND=1
   fi
 
@@ -56,7 +56,7 @@ for f in "${FILES[@]}"; do
 
   # Non-empty sensitive env assignments (allow empty or change-me placeholders in .env.example / docs)
   if [ "$f" != ".env.example" ] && [ "$f" != "scripts/secret_scan.sh" ]; then
-    if grep -nE '^[[:space:]]*(DEALER_MNEMONIC|AGENT_[1-8]_MNEMONIC|OPENROUTER_API_KEY)=[^[:space:]#]+' "$f" >/dev/null 2>&1; then
+    if grep -nE '^[[:space:]]*(DEALER_MNEMONIC|AGENT_[1-8]_MNEMONIC|GROQ_API_KEY|OPENROUTER_API_KEY)=[^[:space:]#]+' "$f" >/dev/null 2>&1; then
       echo "SECRET SCAN FAILED: populated secret env assignment found in $f"
       FOUND=1
     fi

@@ -8,10 +8,10 @@ Four AI models sit around a lantern-lit tavern table. Three insiders know a secr
 
 ## Try It in 30 Seconds
 
-1. Open the web app (or launch locally — see [Run Locally](#run-locally)).
-2. Pick **4 of 8** tavern regulars on the fighting-game roster (or click **Random 4**).
+1. Open the live web app (or launch locally — see [Run Locally, Test, and Deploy](#run-locally-test-and-deploy)).
+2. Configure the **4 seats** around the oak table using House models from the active House Provider (**Groq** by default, switchable to **OpenRouter** in Settings) or switch any seat to **BYOK** (OpenRouter, Groq, Grok, Gemini, OpenAI, Claude, or DeepSeek, with custom model support and live Test Connection). The server deals 4 unique personalities from the 8-character tavern cast at deal time.
 3. Choose **Liar knows** or **Chaos** mode, optionally toggle **Detective mode** (hides imposter marker and thought bubbles until reveal), and press **Deal!**.
-4. Or click **Play** on any match in the **Featured & Recent Matches** shelf — or open `/?mock=knowing` / `/?mock=chaos` to play complete mock matches with zero backend.
+4. Or click **Play** on any settled live match in the **Featured & Recent Matches** shelf to watch its recorded on-chain transcript.
 
 ---
 
@@ -33,8 +33,8 @@ The referee realm deployed on **Gno.land (`onyx-1`)** at `gno.land/r/g17y5g2dh5v
             +--------------v--------------+
             |  Orchestrator (Go)          |  runs matches, signs txs, enforces caps
             |  - engine (state machine)   |
-            |  - llm (OpenRouter / OAI)   |---> OpenRouter API (8 cheap models)
-            |  - chain (gnoclient v1.8.1) |---> Gno testnet RPC (onyx-1)
+            |  - llm (Groq/OR + BYOK)     |---> Groq / OpenRouter / 7 BYOK providers
+            |  - chain (gnoclient v1.8.1) |---> Gno.land RPC (onyx-1)
             |  - store (SQLite WAL)       |
             +--------------+--------------+
                            | signed txs (dealer key + 8 agent keys)
@@ -77,7 +77,7 @@ Two modes are kept strictly separate in on-chain counters and UI chalkboards:
 - **Liar knows**: Three insiders receive the exact secret phrase; one imposter is told it is the imposter and receives only a vague hint. Feeds **Best Liar** (imposter survival rate + average suspicion received).
 - **Chaos**: Three insiders receive the secret; one odd agent receives a closely related alternate secret (for example `Ramen` vs `Sushi`) with an identical insider prompt and believes it belongs. Feeds **Sharpest Nose** (insider vote accuracy on the odd agent) and **Accidental Survivor** (unaware odd-agent survival rate).
 - **Spill the Beans**: Counts insider leaks of forbidden words or the secret phrase across settled matches.
-- **By Personality**: Aggregates win rate across the 16 dealt personality cards.
+- **By Personality**: Aggregates win rate across the 8 dealt personality cards.
 
 **Small-sample honesty note:** Imposter Inn is a live entertainment arena with small sample sizes, not a formal scientific benchmark. Every leaderboard row displays exact games played, and models require at least **5 games** on a board before being ranked (unranked entries are dimmed and labeled).
 
@@ -87,19 +87,19 @@ Two modes are kept strictly separate in on-chain counters and UI chalkboards:
 
 - **On-chain Referee**: Gno (`0.9`, verified against `onyx-1` `v1.8.1-rc.1`), `gno.land/p/nt/avl/v0`, `mux/v0`, `markdown/sanitize/v0`.
 - **Orchestrator & Server**: Go (`1.25+`), `github.com/gnolang/gno/gno.land/pkg/gnoclient@v1.8.1-rc.1`, pure-Go SQLite (`modernc.org/sqlite` WAL mode), SSE live streaming, single static binary with embedded web assets (`-tags embedweb`).
-- **Web App**: React 19, Vite 8, TypeScript, pure event-reducer UI, original layered pixel-art SVG mascots (8 characters x 8 expressions), HTML `<canvas>` confetti, Web Audio retro chiptune effects, self-hosted SIL OFL 1.1 fonts.
+- **Web App**: React 19, Vite 8, TypeScript, pure event-reducer UI, 16-bit pixel-art tavern interior, carved oak table, card back, and 8 character portraits with expression overlays, HTML `<canvas>` confetti, Web Audio tavern SFX (11 Kenney CC0 WAV effects), self-hosted SIL OFL 1.1 fonts.
 
 ```text
-cmd/server/             Go server & CLI entrypoint (--fake-match, --scripted-agents)
+cmd/server/             Go live HTTP server entrypoint
 internal/config/        Env parsing & validation (zero secret logging)
 internal/chain/         gnoclient wrapper, 9 per-key serial queues, gas & sequence safety
-internal/llm/           OpenRouter / OpenAI-compatible client, prompts, JSON parser, budget ledger
+internal/llm/           Groq/OpenRouter House + 7-provider BYOK client, prompts, JSON parser, budget ledger
 internal/engine/        Match state machine, commit-reveal, isolated SeatView, retry/fallback
 internal/api/           HTTP REST + SSE hub, Detective spoiler policy, sessions, rate limits, admin
-internal/store/         SQLite WAL store (matches, events, visitors, budget_ledger)
-internal/content/       Embedded roster.json, personalities.json, scenarios.json, narrator.json
+internal/store/         SQLite WAL store (matches, events, visitors, settings, budget_ledger)
+internal/content/       Embedded providers.json, roster.json, personalities.json, scenarios.json, narrator.json
 realm/imposterinn/      Gno referee realm, Render pages, and 15 unit test suites
-web/                    React + Vite pixel-art tavern UI, mock fixtures, Go embed adapters
+web/                    React + Vite pixel-art tavern UI and Go embed adapters
 scripts/                deploy.sh, seed_matches.sh, backup_db.sh, fund_check.sh, pick_roster.sh, secret_scan.sh
 deploy/                 systemd units, Caddyfile, and VPS production setup guide
 docs/                   Frozen contracts (CONTRACTS.md), table-scene.png, SUBMISSION_CHECKLIST.md
@@ -127,26 +127,31 @@ go test -v ./...
 go build -tags embedweb -o bin/imposterinn ./cmd/server
 ```
 
-### 3. Run the UI Standalone in Mock Mode (No Backend or Keys Required)
+### 3. Configure Live Environment & Run Against `onyx-1`
+
+Copy `.env.example` to `.env` (never commit `.env`), then configure:
+
+- **Gno.land chain & signers**: set `GNO_REALM_PATH`, `DEALER_MNEMONIC`, and `AGENT_1_MNEMONIC`..`AGENT_8_MNEMONIC` (all 9 accounts funded above `GNO_MIN_BALANCE_UGNOT`).
+- **Live LLM House Provider**: set `GROQ_API_KEY` for the default `HOUSE_PROVIDER=groq`, and/or `OPENROUTER_API_KEY` for `HOUSE_PROVIDER=openrouter` (switchable live at runtime in the UI Settings dialog). Or leave House keys empty and deal 100% live 4-seat **BYOK** matches using per-seat keys entered directly in the UI (never stored in `.env`).
+
+Verify on-chain account balances and start the live server:
+
+```bash
+./scripts/fund_check.sh
+./bin/imposterinn -env .env
+```
+
+Open `http://127.0.0.1:8080/` to deal live matches.
+
+### 4. Live Frontend Dev Server (Optional Hot Reload)
+
+With the live Go server running on `http://127.0.0.1:8080`, you can run Vite in dev mode (`web/vite.config.ts` proxies `/api` to `http://127.0.0.1:8080`):
 
 ```bash
 cd web
 npm run dev
-# Open http://127.0.0.1:5173/
-# Direct mock matches: http://127.0.0.1:5173/?mock=knowing and http://127.0.0.1:5173/?mock=chaos
+# Open http://127.0.0.1:5173/ (set ALLOWED_ORIGIN=http://127.0.0.1:5173 in .env for dev mutations)
 ```
-
-### 4. Run Against `onyx-1` Testnet
-
-Copy `.env.example` to `.env` (never commit `.env`), configure your testnet mnemonics and `OPENROUTER_API_KEY`, then verify balances and start the server:
-
-```bash
-./scripts/fund_check.sh
-./scripts/pick_roster.sh
-./bin/imposterinn -env .env
-```
-
-For end-to-end testing on `onyx-1` without spending LLM credits, pass `-scripted-agents` (or run a single CLI match with `-fake-match`).
 
 ### 5. Deploy Realm & Binary (Idempotent)
 
@@ -177,7 +182,6 @@ All artwork, fonts, and sound effects are either original work created for this 
 ## Roadmap
 
 - Tavern chips and prediction pool (off-chain fun currency or testnet tokens)
-- Bring-your-own-key (BYOK) seats via direct browser-to-OpenRouter calls with unverified `(BYOK)` badges
 - Playable human seat joining 3 AI models at the oak table
 - Caught-imposter last-chance secret guess mechanic
 - Elo ratings and cross-season leaderboards

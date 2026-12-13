@@ -2,10 +2,15 @@ package api
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"imposter-inn/internal/engine"
 )
+
+const maxSSESubscribersPerMatch = 500
+
+var errTooManySubscribers = errors.New("too many concurrent SSE subscribers for match")
 
 type activeMatch struct {
 	mu               sync.Mutex
@@ -60,6 +65,54 @@ func (h *matchHub) register(matchID, mode string, detective bool, creatorVisitor
 	h.matches[matchID] = m
 	h.mu.Unlock()
 	return m
+}
+
+// tryRegister atomically enforces maxConcurrent under h.mu so concurrent match creation
+// requests cannot race past MaxConcurrentMatches.
+func (h *matchHub) tryRegister(maxConcurrent int, matchID, mode string, detective bool, creatorVisitorID string, cancel context.CancelFunc) *activeMatch {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if maxConcurrent > 0 {
+		active := 0
+		for _, existing := range h.matches {
+			existing.mu.Lock()
+			if !existing.done {
+				active++
+			}
+			existing.mu.Unlock()
+		}
+		if active >= maxConcurrent {
+			return nil
+		}
+	}
+
+	m := &activeMatch{
+		matchID:          matchID,
+		mode:             mode,
+		detective:        detective,
+		creatorVisitorID: creatorVisitorID,
+		cancel:           cancel,
+		status:           "running",
+		subs:             make(map[chan engine.Event]struct{}),
+	}
+	h.matches[matchID] = m
+	return m
+}
+
+func (h *matchHub) cancelAll() {
+	h.mu.RLock()
+	list := make([]*activeMatch, 0, len(h.matches))
+	for _, m := range h.matches {
+		list = append(list, m)
+	}
+	h.mu.RUnlock()
+
+	for _, m := range list {
+		if m.cancel != nil {
+			m.cancel()
+		}
+	}
 }
 
 func (h *matchHub) get(matchID string) *activeMatch {
@@ -129,7 +182,7 @@ func (m *activeMatch) finish(status string) {
 }
 
 // subscribe returns all visible events with seq > afterSeq and (if still running) a live channel.
-func (m *activeMatch) subscribe(afterSeq int) (backlog []engine.Event, ch chan engine.Event, done bool) {
+func (m *activeMatch) subscribe(afterSeq int) (backlog []engine.Event, ch chan engine.Event, done bool, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -144,11 +197,14 @@ func (m *activeMatch) subscribe(afterSeq int) (backlog []engine.Event, ch chan e
 		backlog = append(backlog, ev)
 	}
 	if m.done {
-		return backlog, nil, true
+		return backlog, nil, true, nil
+	}
+	if len(m.subs) >= maxSSESubscribersPerMatch {
+		return nil, nil, false, errTooManySubscribers
 	}
 	ch = make(chan engine.Event, 256)
 	m.subs[ch] = struct{}{}
-	return backlog, ch, false
+	return backlog, ch, false, nil
 }
 
 func (m *activeMatch) unsubscribe(ch chan engine.Event) {

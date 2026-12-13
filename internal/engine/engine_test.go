@@ -79,6 +79,82 @@ func (m *mockChain) AbortStale(_ context.Context, _ int) (chain.TxResult, error)
 	return m.nextTx("abort"), nil
 }
 
+type stubAgentProvider struct {
+	targetImposter int
+	causeLeakSeat  int
+}
+
+func newStubAgentProvider() *stubAgentProvider {
+	return &stubAgentProvider{
+		targetImposter: -1,
+		causeLeakSeat:  -1,
+	}
+}
+
+func (s *stubAgentProvider) Ask(_ context.Context, view SeatView, _ string) (AskMove, error) {
+	target := (view.SeatIdx + view.Round) % 4
+	if target == view.SeatIdx {
+		target = (view.SeatIdx + 1) % 4
+	}
+	questions := []string{
+		"Would you expect to encounter this indoors or outdoors most often?",
+		"Does it remind you of a specific season, climate, or region?",
+		"How long does a typical person interact with it at one time?",
+		"Is it something you associate more with tradition or modern travel?",
+		"If you had to describe its shape or texture in two words, what would you pick?",
+	}
+	q := questions[(view.Round-1+view.SeatIdx)%len(questions)]
+	thought := fmt.Sprintf("Testing %s in round %d.", view.Seats[target].Nickname, view.Round)
+	if view.IsImposter {
+		thought = fmt.Sprintf("Bluffing carefully with hint (%s).", view.ImposterHint)
+	}
+	if s.causeLeakSeat == view.SeatIdx && view.Round == 2 && !view.IsImposter {
+		q = fmt.Sprintf("Wait, are we talking about %s right now? Oops!", view.SecretOrAlt)
+	}
+	return AskMove{Thought: thought, Target: target, Text: q}, nil
+}
+
+func (s *stubAgentProvider) Answer(_ context.Context, view SeatView, _ string) (TextMove, error) {
+	answers := []string{
+		"Definitely something recognizable right away if you have seen it before.",
+		"More tied to a classic experience than an everyday office routine.",
+		"You notice the details up close, especially the silhouette and atmosphere.",
+		"People travel or plan around it, though it feels familiar once you know.",
+		"Hard to miss, yet tricky to describe without giving away the obvious name.",
+	}
+	a := answers[(view.Round+view.SeatIdx)%len(answers)]
+	return TextMove{Thought: "Giving a careful clue.", Text: a}, nil
+}
+
+func (s *stubAgentProvider) Discuss(_ context.Context, view SeatView, _ string) (TextMove, error) {
+	suspect := (view.SeatIdx + 2) % 4
+	if s.targetImposter >= 0 && s.targetImposter != view.SeatIdx {
+		suspect = s.targetImposter
+	}
+	text := fmt.Sprintf("Round %d read: %s sounded vague back there.", view.Round, view.Seats[suspect].Nickname)
+	return TextMove{Thought: "Comparing notes.", Text: text}, nil
+}
+
+func (s *stubAgentProvider) Poll(_ context.Context, view SeatView, _ string) (PollMove, error) {
+	suspect := (view.SeatIdx + 1) % 4
+	if s.targetImposter >= 0 && s.targetImposter != view.SeatIdx {
+		suspect = s.targetImposter
+	}
+	conf := 2 + view.Round
+	if conf > 5 {
+		conf = 5
+	}
+	return PollMove{Thought: "Tracking suspicion.", Suspect: suspect, Confidence: conf}, nil
+}
+
+func (s *stubAgentProvider) Vote(_ context.Context, view SeatView, _ string) (VoteMove, error) {
+	suspect := (view.SeatIdx + 1) % 4
+	if s.targetImposter >= 0 && s.targetImposter != view.SeatIdx {
+		suspect = s.targetImposter
+	}
+	return VoteMove{Thought: "Locking final vote.", Suspect: suspect}, nil
+}
+
 func TestEngineRunMatchKnowingAndStoreReplay(t *testing.T) {
 	bundle, err := content.Load()
 	if err != nil {
@@ -91,9 +167,9 @@ func TestEngineRunMatchKnowingAndStoreReplay(t *testing.T) {
 	defer st.Close()
 
 	mc := newMockChain()
-	prov := NewScriptedProvider()
-	prov.TargetImposter = 2
-	prov.CauseLeakSeat = 1
+	prov := newStubAgentProvider()
+	prov.targetImposter = 2
+	prov.causeLeakSeat = 1
 
 	eng := New(bundle, mc, st, prov, 110, 2*time.Minute, nil)
 	outcome, err := eng.RunMatch(context.Background(), MatchRequest{
@@ -138,7 +214,7 @@ func TestEngineMixedHouseAndBYOKNoKeyLeakAndRandom8Personalities(t *testing.T) {
 	defer st.Close()
 
 	mc := newMockChain()
-	prov := NewScriptedProvider()
+	prov := newStubAgentProvider()
 	eng := New(bundle, mc, st, prov, 110, 2*time.Minute, nil)
 
 	const secretBYOKKey = "byok-ephemeral-secret-never-emit-987654"

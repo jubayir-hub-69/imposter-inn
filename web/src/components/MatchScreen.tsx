@@ -17,7 +17,6 @@ interface MatchScreenProps {
   explorerBaseUrl: string;
   chainId: string;
   detectiveInitial: boolean;
-  isMock: boolean;
   onBackHome: () => void;
   onRematch: () => void;
   onMatchSettled?: () => void;
@@ -34,13 +33,13 @@ export function MatchScreen({
   explorerBaseUrl,
   chainId,
   detectiveInitial,
-  isMock,
   onBackHome,
   onRematch,
   onMatchSettled,
 }: MatchScreenProps) {
   const [liveEvents, setLiveEvents] = useState<MatchEvent[]>([]);
   const [liveEnded, setLiveEnded] = useState(false);
+  const [streamError, setStreamError] = useState(false);
   const [replayingLive, setReplayingLive] = useState(false);
   const [aborting, setAborting] = useState(false);
 
@@ -65,6 +64,7 @@ export function MatchScreen({
     if (!liveMatchId) return;
     setLiveEvents([]);
     setLiveEnded(false);
+    setStreamError(false);
     setReplayingLive(false);
     setAborting(false);
     settledNotifiedRef.current = false;
@@ -73,6 +73,7 @@ export function MatchScreen({
 
     const unsubscribe = subscribeMatchSSE(liveMatchId, {
       onEvent: (ev) => {
+        setStreamError(false);
         setLiveEvents((prev) => {
           if (prev.some((p) => p.seq === ev.seq)) return prev;
           return [...prev, ev];
@@ -87,6 +88,7 @@ export function MatchScreen({
       },
       onError: () => {
         setLiveEnded(true);
+        setStreamError(true);
       },
     });
     return unsubscribe;
@@ -217,7 +219,7 @@ export function MatchScreen({
                 </>
               ) : (
                 <>
-                  {isMock ? 'MOCK REPLAY' : 'ON-CHAIN REPLAY'} | {view.phaseBanner} | {progressPct}%
+                  ON-CHAIN REPLAY | {view.phaseBanner} | {progressPct}%
                 </>
               )}
             </span>
@@ -320,10 +322,22 @@ export function MatchScreen({
             bannerFlashKey={bannerFlashKey}
           />
 
-          {isLiveStream && view.seats.length === 0 && !view.abortedReason && (
+          {isLiveStream && view.seats.length === 0 && !view.abortedReason && !streamError && (
             <div className="live-connecting-banner" role="status">
               <strong>Dealing on {chainId}...</strong>
               <span>Shuffling 4 random personalities and locking SHA-256 commitment on Gno.land.</span>
+            </div>
+          )}
+
+          {isLiveStream && view.seats.length === 0 && streamError && !view.abortedReason && (
+            <div className="live-aborted-banner" role="alert">
+              <strong>Live stream disconnected</strong>
+              <span>The live match event stream closed before seats were dealt.</span>
+              <div className="aborted-actions">
+                <button type="button" className="btn-tavern-primary" onClick={onBackHome}>
+                  Back to Tavern
+                </button>
+              </div>
             </div>
           )}
 

@@ -93,7 +93,7 @@ export interface SeatSelection {
 export interface SeatInfo {
   idx: number;
   agentId: string;
-  label: string; // Model display name, e.g. "Llama 3.3 70B" or "Claude Sonnet 5.5 (BYOK)"
+  label: string; // Model display name, e.g. "GPT-OSS 120B" or "Claude Sonnet 5.5 (BYOK)"
   nickname: string; // Dealt personality name (separate from model)
   mascot: string; // Personality ID
   avatar?: string; // Pixel-art portrait URL (/assets/characters/<personalityId>.webp)
@@ -230,15 +230,6 @@ export type MatchEvent =
   | { seq: number; t: number; type: 'chain_tx'; payload: ChainTxPayload }
   | { seq: number; t: number; type: 'fallback'; payload: FallbackPayload }
   | { seq: number; t: number; type: 'aborted'; payload: AbortedPayload };
-
-export interface MockFixtureFile {
-  id: string;
-  title: string;
-  subtitle: string;
-  mode: MatchMode;
-  featured: boolean;
-  events: MatchEvent[];
-}
 
 export interface LeaderboardEntry {
   agentId: string;

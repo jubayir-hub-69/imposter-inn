@@ -12,16 +12,18 @@ import type {
 } from './types';
 
 export interface PublicAppConfig {
+  live: boolean;
   realmPath: string;
   realmUrl: string;
   chainId: string;
   gnowebUrl: string;
   explorerUrl: string;
+  chainReady: boolean;
   houseProvider: HouseProviderId;
+  houseKeyConfigured: boolean;
   houseProvidersReady: Record<HouseProviderId, boolean>;
   canSwitchHouseProvider: boolean;
   llmReady: boolean;
-  scriptedMode: boolean;
   killSwitch: boolean;
   csrfToken?: string;
   personalities?: PersonalityMeta[];
@@ -63,7 +65,7 @@ export interface ApiReplaySummary {
 export type CreateMatchResult =
   | { ok: true; matchId: string }
   | { ok: false; rateLimited: true; reason: string; replaySuggestion: string }
-  | { ok: false; rateLimited: false; error: string };
+  | { ok: false; rateLimited: false; code?: string; houseProvider?: string; error: string };
 
 export interface BYOKTestResult {
   ok: boolean;
@@ -77,6 +79,7 @@ export interface BYOKTestResult {
 export interface HouseProviderSwitchResult {
   ok: boolean;
   houseProvider?: HouseProviderId;
+  houseKeyConfigured?: boolean;
   llmReady?: boolean;
   houseProvidersReady?: Record<HouseProviderId, boolean>;
   error?: string;
@@ -219,6 +222,7 @@ export async function switchHouseProvider(
     return {
       ok: true,
       houseProvider: data.houseProvider === 'openrouter' ? 'openrouter' : 'groq',
+      houseKeyConfigured: Boolean(data.houseKeyConfigured ?? data.llmReady),
       llmReady: Boolean(data.llmReady),
       houseProvidersReady: data.houseProvidersReady as Record<HouseProviderId, boolean> | undefined,
     };
@@ -271,7 +275,7 @@ export async function createLiveMatch(
         reason:
           typeof data.reason === 'string'
             ? data.reason
-            : 'Tavern tables are busy right now. Enjoy a featured replay!',
+            : 'Tavern tables are busy right now. Try again shortly or watch a live replay.',
         replaySuggestion:
           typeof data.replaySuggestion === 'string' ? data.replaySuggestion : '',
       };
@@ -279,7 +283,14 @@ export async function createLiveMatch(
     return {
       ok: false,
       rateLimited: false,
-      error: typeof data.error === 'string' ? data.error : `HTTP ${res.status}`,
+      code: typeof data.code === 'string' ? data.code : undefined,
+      houseProvider: typeof data.houseProvider === 'string' ? data.houseProvider : undefined,
+      error:
+        typeof data.error === 'string'
+          ? data.error
+          : typeof data.reason === 'string'
+            ? data.reason
+            : `HTTP ${res.status}`,
     };
   } catch (err) {
     return {

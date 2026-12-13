@@ -3,7 +3,7 @@ import { ChainBadgeIcon, TavernLanternSvg } from './art/PixelIcons';
 import { CharacterAvatar } from './art/CharacterAvatar';
 import {
   DEFAULT_BYOK_PROVIDERS,
-  MOCK_LEADERBOARD,
+  ONYX_CHAIN_ID,
   PERSONALITIES,
   REALM_URL,
 } from '../data/content';
@@ -19,7 +19,6 @@ import type {
   HouseModelOption,
   HouseProviderId,
   MatchMode,
-  MockFixtureFile,
   PersonalityMeta,
   ScreenName,
   SeatSelection,
@@ -33,21 +32,23 @@ interface HomeScreenProps {
   personalities: PersonalityMeta[];
   mode: MatchMode;
   detective: boolean;
-  replays: MockFixtureFile[];
   apiReplays: ApiReplaySummary[];
   apiLeaderboard: ApiLeaderboardData | null;
   appConfig: PublicAppConfig | null;
+  loadingInitial: boolean;
   dealBlocked: { reason: string; replaySuggestion: string } | null;
+  replayError: string | null;
   isDealing: boolean;
   onUpdateSeat: (seatIdx: number, next: SeatSelection) => void;
   onRandomFourHouse: () => void;
+  onSwitchAllToBYOK: () => void;
   onModeChange: (mode: MatchMode) => void;
   onDetectiveChange: (val: boolean) => void;
   onDeal: () => void;
-  onWatchFixture: (fixtureId: string, detectiveOverride?: boolean) => void;
   onWatchApiReplay: (matchId: string, detectiveOverride?: boolean) => void;
   onNavigate: (screen: ScreenName) => void;
   onOpenSettings: () => void;
+  onRefreshStatus: () => void;
 }
 
 const CUSTOM_MODEL_SENTINEL = '__custom__';
@@ -58,6 +59,7 @@ interface SeatBuilderCardProps {
   houseModels: HouseModelOption[];
   byokProviders: BYOKProviderMeta[];
   backendConnected: boolean;
+  houseKeyReady: boolean;
   onChange: (next: SeatSelection) => void;
 }
 
@@ -67,6 +69,7 @@ function SeatBuilderCard({
   houseModels,
   byokProviders,
   backendConnected,
+  houseKeyReady,
   onChange,
 }: SeatBuilderCardProps) {
   const [showKey, setShowKey] = useState(false);
@@ -189,7 +192,7 @@ function SeatBuilderCard({
     if (!backendConnected) {
       setTestFeedback({
         kind: 'err',
-        text: 'Start the Go server to test live provider connections (standalone mock mode has no backend).',
+        text: 'Live server API is unreachable. Start the Go server to test provider connections.',
       });
       return;
     }
@@ -232,12 +235,23 @@ function SeatBuilderCard({
 
   const isSeatReady =
     seat.source === 'house'
-      ? Boolean(selectedHouse)
+      ? Boolean(selectedHouse) && (!backendConnected || houseKeyReady)
       : Boolean(
           apiKeyTrimmed &&
             seat.modelId &&
             (!seat.customModel || seat.customValidated),
         );
+
+  const seatStatusLabel =
+    seat.source === 'house'
+      ? backendConnected && !houseKeyReady
+        ? 'House Key Not Set'
+        : 'Ready'
+      : isSeatReady
+        ? 'Ready'
+        : seat.customModel
+          ? 'Test & Save'
+          : 'Needs Key';
 
   return (
     <div className={`seat-config-card ${seat.source === 'byok' ? 'seat-config-byok' : ''}`}>
@@ -245,7 +259,7 @@ function SeatBuilderCard({
         <div className="seat-config-title-group">
           <span className="seat-index">SEAT {seatIdx + 1}</span>
           <span className={`seat-ready-dot ${isSeatReady ? 'dot-ready' : 'dot-pending'}`}>
-            {isSeatReady ? 'Ready' : seat.customModel ? 'Test & Save' : 'Needs Key'}
+            {seatStatusLabel}
           </span>
         </div>
 
@@ -468,28 +482,38 @@ export function HomeScreen({
   personalities,
   mode,
   detective,
-  replays,
   apiReplays,
   apiLeaderboard,
   appConfig,
+  loadingInitial,
   dealBlocked,
+  replayError,
   isDealing,
   onUpdateSeat,
   onRandomFourHouse,
+  onSwitchAllToBYOK,
   onModeChange,
   onDetectiveChange,
   onDeal,
-  onWatchFixture,
   onWatchApiReplay,
   onNavigate,
   onOpenSettings,
+  onRefreshStatus,
 }: HomeScreenProps) {
-  const topLiars = apiLeaderboard
-    ? apiLeaderboard.bestLiar.slice(0, 5)
-    : MOCK_LEADERBOARD.bestLiar.slice(0, 5);
+  const playedTopLiars = useMemo(
+    () => (apiLeaderboard?.bestLiar ?? []).filter((entry) => entry.games > 0).slice(0, 5),
+    [apiLeaderboard],
+  );
   const realmUrl = appConfig?.realmUrl || REALM_URL;
-  const chainId = appConfig?.chainId || 'onyx-1';
+  const chainId = appConfig?.chainId || ONYX_CHAIN_ID;
   const cast = personalities.length === 8 ? personalities : PERSONALITIES;
+
+  const activeHouseReady = appConfig
+    ? Boolean(appConfig.houseKeyConfigured ?? appConfig.llmReady)
+    : false;
+  const otherProvider: HouseProviderId = houseProvider === 'groq' ? 'openrouter' : 'groq';
+  const otherHouseReady = Boolean(appConfig?.houseProvidersReady?.[otherProvider]);
+  const allSeatsBYOK = seats.length === 4 && seats.every((s) => s.source === 'byok');
 
   const seatValidationError = useMemo(() => {
     for (let i = 0; i < 4; i++) {
@@ -513,18 +537,7 @@ export function HomeScreen({
   }, [seats]);
 
   const canDeal = !seatValidationError && !isDealing;
-
-  const handleFallbackReplay = () => {
-    if (dealBlocked?.replaySuggestion) {
-      onWatchApiReplay(dealBlocked.replaySuggestion, detective);
-      return;
-    }
-    if (apiReplays.length > 0) {
-      onWatchApiReplay(apiReplays[0].matchId, detective);
-      return;
-    }
-    onWatchFixture(mode === 'chaos' ? 'mock-chaos-002' : 'mock-knowing-001', detective);
-  };
+  const suggestedReplayId = dealBlocked?.replaySuggestion || apiReplays[0]?.matchId || '';
 
   return (
     <div className="home-screen">
@@ -585,6 +598,88 @@ export function HomeScreen({
           </div>
         </div>
 
+        {/* Honest Live Readiness Notice when Backend API is unreachable, Chain RPC is reconnecting, or Active House Provider Key is missing */}
+        {!loadingInitial && !appConfig && (
+          <div className="live-readiness-banner live-readiness-err" role="alert">
+            <div className="live-readiness-copy">
+              <strong>Live Server API Unreachable:</strong> Could not load live configuration from{' '}
+              <code>/api/config</code>. Start the Go server and reload to deal live matches.
+            </div>
+            <div className="live-readiness-actions">
+              <button type="button" className="btn-tavern-small" onClick={onRefreshStatus}>
+                Retry
+              </button>
+            </div>
+          </div>
+        )}
+
+        {appConfig && appConfig.chainReady === false && (
+          <div className="live-readiness-banner live-readiness-err" role="status">
+            <div className="live-readiness-copy">
+              <strong>Live Chain Status ({chainId}):</strong> Live Gno.land ({chainId}) RPC is
+              currently unreachable. The server is retrying the live chain connection in the
+              background; live matches will unlock automatically once connected.
+            </div>
+            <div className="live-readiness-actions">
+              <button type="button" className="btn-tavern-small" onClick={onRefreshStatus}>
+                Check Connection
+              </button>
+            </div>
+          </div>
+        )}
+
+        {appConfig && !activeHouseReady && (
+          <div
+            className={`live-readiness-banner ${allSeatsBYOK && appConfig.chainReady !== false ? 'live-readiness-byok-ok' : ''}`}
+            role="status"
+          >
+            <div className="live-readiness-copy">
+              <strong>Live House Provider Status:</strong>{' '}
+              {houseProvider === 'groq' ? (
+                <>
+                  <code>GROQ_API_KEY</code> is not configured on the server. Set{' '}
+                  <code>GROQ_API_KEY</code> (or switch to OpenRouter in Settings and set{' '}
+                  <code>OPENROUTER_API_KEY</code>
+                  {otherHouseReady ? ' - OpenRouter key is ready' : ''}) OR switch all 4 seats to
+                  BYOK to deal a live match right away.
+                </>
+              ) : (
+                <>
+                  <code>OPENROUTER_API_KEY</code> is not configured on the server. Set{' '}
+                  <code>OPENROUTER_API_KEY</code> (or switch to Groq in Settings and set{' '}
+                  <code>GROQ_API_KEY</code>
+                  {otherHouseReady ? ' - Groq key is ready' : ''}) OR switch all 4 seats to BYOK to
+                  deal a live match right away.
+                </>
+              )}
+              {allSeatsBYOK && appConfig.chainReady !== false && (
+                <span className="live-readiness-byok-note">
+                  {' '}
+                  All 4 seats are using BYOK - ready to deal live right now.
+                </span>
+              )}
+            </div>
+            <div className="live-readiness-actions">
+              <button
+                type="button"
+                className="btn-tavern-small"
+                onClick={onOpenSettings}
+              >
+                Open Settings
+              </button>
+              {!allSeatsBYOK && (
+                <button
+                  type="button"
+                  className="btn-tavern-small"
+                  onClick={onSwitchAllToBYOK}
+                >
+                  Switch All 4 to BYOK
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="seats-builder-grid">
           {seats.map((seat, idx) => (
             <SeatBuilderCard
@@ -594,6 +689,7 @@ export function HomeScreen({
               houseModels={houseModels}
               byokProviders={byokProviders}
               backendConnected={Boolean(appConfig)}
+              houseKeyReady={activeHouseReady}
               onChange={(next) => onUpdateSeat(idx, next)}
             />
           ))}
@@ -604,10 +700,23 @@ export function HomeScreen({
           logged, never written on-chain, never saved to the database, and never echoed back.
         </p>
 
-        {/* Friendly Cap / Budget Fallback Notice */}
+        {/* Live Match Deal Notice (503 missing house key, 429 rate limit / kill switch, etc.) */}
         {dealBlocked && (
-          <div className="deal-notice-banner" role="status">
-            <strong>Tavern Notice:</strong> {dealBlocked.reason}
+          <div className="deal-notice-banner" role="alert">
+            <div className="deal-notice-row">
+              <span>
+                <strong>Tavern Notice:</strong> {dealBlocked.reason}
+              </span>
+              {suggestedReplayId && (
+                <button
+                  type="button"
+                  className="btn-tavern-small"
+                  onClick={() => onWatchApiReplay(suggestedReplayId, detective)}
+                >
+                  Watch Live Replay
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -647,26 +756,16 @@ export function HomeScreen({
           </div>
 
           <div className="deal-cta-col">
-            {dealBlocked ? (
-              <button
-                type="button"
-                className="btn-deal-giant"
-                onClick={handleFallbackReplay}
-              >
-                Watch a replay
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn-deal-giant"
-                disabled={!canDeal}
-                onClick={onDeal}
-                title={seatValidationError || 'Deal 4 random personalities and start the match'}
-              >
-                {isDealing ? 'Dealing...' : 'Deal!'}
-              </button>
-            )}
-            {seatValidationError && !dealBlocked && (
+            <button
+              type="button"
+              className="btn-deal-giant"
+              disabled={!canDeal}
+              onClick={onDeal}
+              title={seatValidationError || 'Deal 4 random personalities and start a live match'}
+            >
+              {isDealing ? 'Dealing...' : 'Deal!'}
+            </button>
+            {seatValidationError && (
               <span className="deal-validation-hint" role="status">
                 {seatValidationError}
               </span>
@@ -706,7 +805,7 @@ export function HomeScreen({
         </div>
       </section>
 
-      {/* Bottom Dual Shelf: Recent Matches + Chalkboard Preview */}
+      {/* Bottom Dual Shelf: Recent Live Matches + Live Chalkboard Preview */}
       <div className="home-lower-grid">
         <section className="wood-panel deferred-section" aria-labelledby="recent-heading">
           <div className="panel-head-row">
@@ -721,67 +820,61 @@ export function HomeScreen({
               All replays -&gt;
             </button>
           </div>
-          <div className="recent-list">
-            {apiReplays.slice(0, 2).map((rep) => (
-              <article key={rep.matchId} className="recent-card">
-                <div className="recent-card-meta">
-                  <span className={`mode-chip mode-chip-${rep.mode}`}>
-                    {rep.mode === 'chaos' ? 'CHAOS' : 'LIAR KNOWS'} | #{rep.tableId}
-                  </span>
-                  <strong className="recent-card-title">
-                    On-Chain Table #{rep.tableId} ({rep.winner === 'insiders' ? 'Insiders Won' : 'Imposter Won'})
-                  </strong>
-                  <p className="recent-card-sub">
-                    Settled on {rep.chainId} - replay all turns at 1x/2x/4x speed.
-                  </p>
-                </div>
-                <div className="recent-card-actions">
-                  <button
-                    type="button"
-                    className="btn-tavern-primary"
-                    onClick={() => onWatchApiReplay(rep.matchId, false)}
-                  >
-                    Play
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-tavern-small"
-                    onClick={() => onWatchApiReplay(rep.matchId, true)}
-                  >
-                    Detective
-                  </button>
-                </div>
-              </article>
-            ))}
 
-            {replays.map((rep) => (
-              <article key={rep.id} className="recent-card">
-                <div className="recent-card-meta">
-                  <span className={`mode-chip mode-chip-${rep.mode}`}>
-                    {rep.mode === 'chaos' ? 'CHAOS' : 'LIAR KNOWS'} | FEATURED
-                  </span>
-                  <strong className="recent-card-title">{rep.title}</strong>
-                  <p className="recent-card-sub">{rep.subtitle}</p>
-                </div>
-                <div className="recent-card-actions">
-                  <button
-                    type="button"
-                    className="btn-tavern-primary"
-                    onClick={() => onWatchFixture(rep.id, false)}
-                  >
-                    Play
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-tavern-small"
-                    onClick={() => onWatchFixture(rep.id, true)}
-                  >
-                    Detective
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
+          {replayError && (
+            <div className="deal-notice-banner" role="alert">
+              <strong>Replay Error:</strong> {replayError}
+            </div>
+          )}
+
+          {loadingInitial && apiReplays.length === 0 ? (
+            <div className="tavern-empty-state tavern-empty-compact" role="status">
+              <p className="empty-state-copy">Loading live matches from {chainId}...</p>
+            </div>
+          ) : apiReplays.length === 0 ? (
+            <div className="tavern-empty-state tavern-empty-compact">
+              <strong className="empty-state-title">No live matches recorded yet</strong>
+              <p className="empty-state-copy">
+                Deal a live table above to archive the first on-chain match on {chainId} for
+                1x/2x/4x and Detective playback.
+              </p>
+            </div>
+          ) : (
+            <div className="recent-list">
+              {apiReplays.slice(0, 4).map((rep) => (
+                <article key={rep.matchId} className="recent-card">
+                  <div className="recent-card-meta">
+                    <span className={`mode-chip mode-chip-${rep.mode}`}>
+                      {rep.mode === 'chaos' ? 'CHAOS' : 'LIAR KNOWS'} | #{rep.tableId}
+                    </span>
+                    <strong className="recent-card-title">
+                      On-Chain Table #{rep.tableId} (
+                      {rep.winner === 'insiders' ? 'Insiders Won' : 'Imposter Won'})
+                    </strong>
+                    <p className="recent-card-sub">
+                      Settled on {rep.chainId} - replay all turns at 1x/2x/4x speed.
+                    </p>
+                  </div>
+                  <div className="recent-card-actions">
+                    <button
+                      type="button"
+                      className="btn-tavern-primary"
+                      onClick={() => onWatchApiReplay(rep.matchId, false)}
+                    >
+                      Play
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-tavern-small"
+                      onClick={() => onWatchApiReplay(rep.matchId, true)}
+                    >
+                      Detective
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </section>
 
         <section className="chalkboard-panel deferred-section" aria-labelledby="chalk-preview-heading">
@@ -797,34 +890,45 @@ export function HomeScreen({
               Full board -&gt;
             </button>
           </div>
-          <ul className="chalk-preview-list">
-            {topLiars.map((entry, idx) => {
-              const unranked = entry.games < 5;
-              return (
-                <li
-                  key={`${entry.source}-${entry.modelLabel}-${idx}`}
-                  className={`chalk-preview-row ${unranked ? 'row-dimmed' : ''}`}
-                  title={
-                    unranked
-                      ? `${entry.games} games; needs 5 to rank`
-                      : `${entry.games} games played as imposter`
-                  }
-                >
-                  <span className="chalk-rank">{unranked ? '-' : `#${idx + 1}`}</span>
-                  <span className="chalk-name">
-                    {entry.modelLabel}
-                  </span>
-                  <span className="chalk-stat">
-                    {entry.games > 0 ? `${entry.rate}%` : '--'} <small>({entry.games}g)</small>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
+
+          {loadingInitial && !apiLeaderboard ? (
+            <div className="chalk-empty-state chalk-empty-compact" role="status">
+              <p className="chalk-empty-copy">Syncing live scores from {chainId}...</p>
+            </div>
+          ) : playedTopLiars.length === 0 ? (
+            <div className="chalk-empty-state chalk-empty-compact">
+              <p className="chalk-empty-title">No live scores yet</p>
+              <p className="chalk-empty-copy">
+                Settle a live match to record the first Best Liar stats on {chainId}.
+              </p>
+            </div>
+          ) : (
+            <ul className="chalk-preview-list">
+              {playedTopLiars.map((entry, idx) => {
+                const unranked = entry.games < 5;
+                return (
+                  <li
+                    key={`${entry.source}-${entry.modelLabel}-${idx}`}
+                    className={`chalk-preview-row ${unranked ? 'row-dimmed' : ''}`}
+                    title={
+                      unranked
+                        ? `${entry.games} games; needs 5 to rank`
+                        : `${entry.games} games played as imposter`
+                    }
+                  >
+                    <span className="chalk-rank">{unranked ? '-' : `#${idx + 1}`}</span>
+                    <span className="chalk-name">{entry.modelLabel}</span>
+                    <span className="chalk-stat">
+                      {`${entry.rate}%`} <small>({entry.games}g)</small>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
           <p className="chalk-footnote">
-            {apiLeaderboard
-              ? `Live on-chain scores (${apiLeaderboard.source}) from `
-              : 'Preview scores in standalone mock mode. Live board syncs with '}
+            Live on-chain scores{apiLeaderboard ? ` (${apiLeaderboard.source})` : ''} synced from{' '}
             <a href={realmUrl} target="_blank" rel="noopener noreferrer">
               <ChainBadgeIcon size={13} /> {chainId} realm
             </a>

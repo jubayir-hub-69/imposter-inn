@@ -6,15 +6,6 @@
       "description": "Ultra-fast LPU inference with generous free tier (default for house models).",
       "models": [
         {
-          "id": "groq-llama-33-70b",
-          "label": "Llama 3.3 70B",
-          "slug": "llama-3.3-70b-versatile",
-          "provider": "groq",
-          "tier": "strong",
-          "priceNote": "Free tier",
-          "maxTokens": 220
-        },
-        {
           "id": "groq-gpt-oss-120b",
           "label": "GPT-OSS 120B",
           "slug": "openai/gpt-oss-120b",
@@ -42,9 +33,9 @@
           "maxTokens": 220
         },
         {
-          "id": "groq-llama-31-8b",
-          "label": "Llama 3.1 8B Instant",
-          "slug": "llama-3.1-8b-instant",
+          "id": "groq-allam-2-7b",
+          "label": "ALLaM 2 7B",
+          "slug": "allam-2-7b",
           "provider": "groq",
           "tier": "contrast",
           "priceNote": "Free tier",
@@ -156,11 +147,10 @@
       "keyPlaceholder": "gsk_...",
       "supportsCustomModel": true,
       "models": [
-        { "id": "llama-3.3-70b-versatile", "label": "Llama 3.3 70B", "priceNote": "Free tier" },
-        { "id": "llama-3.1-8b-instant", "label": "Llama 3.1 8B Instant", "priceNote": "Free tier" },
         { "id": "openai/gpt-oss-120b", "label": "GPT-OSS 120B", "priceNote": "Free tier" },
+        { "id": "qwen/qwen3.8-27b", "label": "Qwen 3.8 27B", "priceNote": "Free tier" },
         { "id": "openai/gpt-oss-20b", "label": "GPT-OSS 20B", "priceNote": "Free tier" },
-        { "id": "qwen/qwen3.8-27b", "label": "Qwen 3.8 27B", "priceNote": "Free tier" }
+        { "id": "allam-2-7b", "label": "ALLaM 2 7B", "priceNote": "Free tier" }
       ]
     },
     {

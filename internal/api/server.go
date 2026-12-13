@@ -31,12 +31,14 @@ import (
 )
 
 const (
-	sessionCookieName  = "imposter_inn_sid"
-	maxJSONBodyBytes   = 32 << 10 // 32 KiB
-	sseHeartbeatEvery  = 15 * time.Second
-	boardCacheTTL      = 20 * time.Second
-	maxBYOKTestsPerHr  = 25
-	settingHouseProv   = "house_provider"
+	sessionCookieName    = "imposter_inn_sid"
+	maxJSONBodyBytes     = 32 << 10 // 32 KiB
+	sseHeartbeatEvery    = 15 * time.Second
+	boardCacheTTL        = 20 * time.Second
+	maxBYOKTestsPerHr    = 25
+	maxRateBucketEntries = 10000
+	rateBucketSweepEvery = 5 * time.Minute
+	settingHouseProv     = "house_provider"
 )
 
 // LLMController abstracts house-provider switching and BYOK connection testing.
@@ -49,21 +51,22 @@ type LLMController interface {
 }
 
 type ServerOptions struct {
-	Config       *config.Config
-	Bundle       *content.Bundle
-	Store        *store.Store
-	Engine       *engine.Engine
-	ChainQuery   ChainQueryBackend
-	LLMControl   LLMController
-	WebFS        fs.FS // optional built web/dist filesystem
-	LLMReady     bool  // fallback when LLMControl is nil (e.g. unit tests)
-	ScriptedMode bool
-	Logger       *slog.Logger
+	Config     *config.Config
+	Bundle     *content.Bundle
+	Store      *store.Store
+	Engine     *engine.Engine
+	ChainQuery ChainQueryBackend
+	LLMControl LLMController
+	WebFS      fs.FS // optional built web/dist filesystem
+	LLMReady   bool  // fallback when LLMControl is nil
+	Logger     *slog.Logger
 }
 
 type byokRateBucket struct {
-	mu   sync.Mutex
-	hits map[string][]time.Time
+	mu         sync.Mutex
+	hits       map[string][]time.Time
+	lastSweep  time.Time
+	maxEntries int
 }
 
 func (b *byokRateBucket) allow(key string, limit int, window time.Duration) bool {
@@ -72,8 +75,35 @@ func (b *byokRateBucket) allow(key string, limit int, window time.Duration) bool
 	if b.hits == nil {
 		b.hits = make(map[string][]time.Time)
 	}
+	capEntries := b.maxEntries
+	if capEntries <= 0 {
+		capEntries = maxRateBucketEntries
+	}
+
 	now := time.Now()
 	cutoff := now.Add(-window)
+
+	// Periodically or on capacity pressure, prune expired keys so high traffic cannot grow memory unboundedly.
+	if b.lastSweep.IsZero() {
+		b.lastSweep = now
+	}
+	if now.Sub(b.lastSweep) >= rateBucketSweepEvery || len(b.hits) >= capEntries {
+		for k, list := range b.hits {
+			kept := list[:0]
+			for _, ts := range list {
+				if ts.After(cutoff) {
+					kept = append(kept, ts)
+				}
+			}
+			if len(kept) == 0 {
+				delete(b.hits, k)
+			} else {
+				b.hits[k] = kept
+			}
+		}
+		b.lastSweep = now
+	}
+
 	prev := b.hits[key]
 	kept := prev[:0]
 	for _, ts := range prev {
@@ -85,29 +115,47 @@ func (b *byokRateBucket) allow(key string, limit int, window time.Duration) bool
 		b.hits[key] = kept
 		return false
 	}
+
+	// Enforce hard upper bound even if all active keys are within the current window.
+	if _, exists := b.hits[key]; !exists && len(b.hits) >= capEntries {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, list := range b.hits {
+			last := list[len(list)-1]
+			if oldestKey == "" || last.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = last
+			}
+		}
+		if oldestKey != "" {
+			delete(b.hits, oldestKey)
+		}
+	}
+
 	b.hits[key] = append(kept, now)
 	return true
 }
 
 type Server struct {
-	cfg          *config.Config
-	bundle       *content.Bundle
-	store        *store.Store
-	engine       *engine.Engine
-	chainQuery   ChainQueryBackend
-	llmControl   LLMController
-	webFS        fs.FS
-	llmReady     bool
-	scriptedMode bool
-	logger       *slog.Logger
-	startedAt    time.Time
-	hmacKey      []byte
+	cfg        *config.Config
+	bundle     *content.Bundle
+	store      *store.Store
+	engine     *engine.Engine
+	chainQuery ChainQueryBackend
+	llmControl LLMController
+	webFS      fs.FS
+	llmReady   bool
+	logger     *slog.Logger
+	startedAt  time.Time
+	hmacKey    []byte
 
 	houseProvFallback atomic.Value // used only if llmControl == nil
 	killSwitch        atomic.Bool
 	hub               *matchHub
 	boardCache        leaderboardCache
 	byokTestLimiter   byokRateBucket
+	shutdownOnce      sync.Once
+	shutdownCh        chan struct{}
 	mux               *http.ServeMux
 	handler           http.Handler
 }
@@ -128,20 +176,20 @@ func NewServer(opts ServerOptions) *Server {
 	}
 
 	s := &Server{
-		cfg:          opts.Config,
-		bundle:       opts.Bundle,
-		store:        opts.Store,
-		engine:       opts.Engine,
-		chainQuery:   opts.ChainQuery,
-		llmControl:   opts.LLMControl,
-		webFS:        opts.WebFS,
-		llmReady:     opts.LLMReady,
-		scriptedMode: opts.ScriptedMode,
-		logger:       logger,
-		startedAt:    time.Now(),
-		hmacKey:      keyBytes,
-		hub:          newMatchHub(),
-		mux:          http.NewServeMux(),
+		cfg:        opts.Config,
+		bundle:     opts.Bundle,
+		store:      opts.Store,
+		engine:     opts.Engine,
+		chainQuery: opts.ChainQuery,
+		llmControl: opts.LLMControl,
+		webFS:      opts.WebFS,
+		llmReady:   opts.LLMReady,
+		logger:     logger,
+		startedAt:  time.Now(),
+		hmacKey:    keyBytes,
+		hub:        newMatchHub(),
+		shutdownCh: make(chan struct{}),
+		mux:        http.NewServeMux(),
 	}
 	hp := strings.ToLower(strings.TrimSpace(opts.Config.HouseProvider))
 	if hp != "openrouter" {
@@ -157,6 +205,15 @@ func NewServer(opts ServerOptions) *Server {
 
 func (s *Server) Handler() http.Handler {
 	return s.handler
+}
+
+// Shutdown cancels running matches and signals open SSE streams to close cleanly
+// so http.Server.Shutdown completes promptly without hanging on long-lived streams.
+func (s *Server) Shutdown() {
+	s.shutdownOnce.Do(func() {
+		close(s.shutdownCh)
+		s.hub.cancelAll()
+	})
 }
 
 func (s *Server) activeHouseProvider() string {
@@ -178,6 +235,20 @@ func (s *Server) isHouseProviderReady(p string) bool {
 
 func (s *Server) isActiveHouseReady() bool {
 	return s.isHouseProviderReady(s.activeHouseProvider())
+}
+
+type chainReadinessChecker interface {
+	Ready() bool
+}
+
+func (s *Server) isChainReady() bool {
+	if s.chainQuery == nil || strings.TrimSpace(s.cfg.GnoRealmPath) == "" || strings.TrimSpace(s.cfg.GnoChainID) == "" {
+		return false
+	}
+	if rc, ok := s.chainQuery.(chainReadinessChecker); ok {
+		return rc.Ready()
+	}
+	return true
 }
 
 func (s *Server) registerRoutes() {
@@ -362,22 +433,44 @@ func (s *Server) verifyCSRF(r *http.Request, sid string) bool {
 	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
 }
 
-func (s *Server) hashClientIP(r *http.Request) string {
+// clientIP extracts the effective client IP safely.
+// Forwarding headers (X-Forwarded-For, X-Real-IP) are trusted ONLY when RemoteAddr is a
+// loopback reverse proxy (e.g. local Caddy/Nginx), and X-Forwarded-For is walked right-to-left
+// so callers cannot spoof rate limits by prepending forged addresses.
+func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	ip := net.ParseIP(strings.TrimSpace(host))
+	host = strings.TrimSpace(host)
+	ip := net.ParseIP(host)
 	if ip != nil && ip.IsLoopback() {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			first := strings.TrimSpace(strings.Split(xff, ",")[0])
-			if parsed := net.ParseIP(first); parsed != nil {
-				host = parsed.String()
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				candidate := strings.TrimSpace(parts[i])
+				if parsed := net.ParseIP(candidate); parsed != nil {
+					if !parsed.IsLoopback() || i == 0 {
+						return parsed.String()
+					}
+				}
+			}
+		}
+		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+			if parsed := net.ParseIP(xri); parsed != nil {
+				return parsed.String()
 			}
 		}
 	}
+	if ip != nil {
+		return ip.String()
+	}
+	return host
+}
+
+func (s *Server) hashClientIP(r *http.Request) string {
 	mac := hmac.New(sha256.New, s.hmacKey)
-	mac.Write([]byte("ip|" + host))
+	mac.Write([]byte("ip|" + clientIP(r)))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
@@ -388,6 +481,19 @@ func isLoopbackRemote(remoteAddr string) bool {
 	}
 	ip := net.ParseIP(strings.TrimSpace(host))
 	return ip != nil && ip.IsLoopback()
+}
+
+// isDirectLoopback verifies the request originated directly from loopback and was NOT
+// proxied from an external internet visitor through a local Caddy/Nginx reverse proxy.
+func isDirectLoopback(r *http.Request) bool {
+	if !isLoopbackRemote(r.RemoteAddr) {
+		return false
+	}
+	if r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != "" || r.Header.Get("Forwarded") != "" {
+		ip := net.ParseIP(clientIP(r))
+		return ip != nil && ip.IsLoopback()
+	}
+	return true
 }
 
 // --- Public REST Handlers ---
@@ -575,11 +681,14 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	deny429 := func(reason string) {
-		// Wipe any submitted BYOK keys on denial.
+	wipeSeatKeys := func() {
 		for i := 0; i < 4; i++ {
 			seatConfigs[i].APIKey = ""
 		}
+	}
+
+	deny429 := func(reason string) {
+		wipeSeatKeys()
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{
 			"reason":           reason,
 			"replaySuggestion": s.suggestReplayID(r.Context(), req.Mode),
@@ -592,10 +701,55 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 2. House LLM readiness check (ONLY required when at least one seat uses a House model!)
-	if hasHouseSeat && !s.isActiveHouseReady() && !s.scriptedMode {
-		deny429(fmt.Sprintf("House %s API key is not active yet. Add BYOK keys for all 4 seats or enjoy a featured on-chain replay!", strings.ToUpper(hp)))
+	// 2. Live Gno chain readiness check (required for all live matches, both House and BYOK)
+	if !s.isChainReady() {
+		wipeSeatKeys()
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"code":    "chain_unavailable",
+			"chainId": s.cfg.GnoChainID,
+			"error":   fmt.Sprintf("Gno.land (%s) RPC is currently unreachable. Retrying live chain connection in the background...", s.cfg.GnoChainID),
+		})
 		return
+	}
+
+	// 3. House LLM readiness check (ONLY required when at least one seat uses a House model!)
+	// 4-seat BYOK matches remain live even when no server house API key is configured.
+	if hasHouseSeat {
+		missingProv := ""
+		for _, sc := range seatConfigs {
+			if sc.Source != "house" {
+				continue
+			}
+			p := strings.ToLower(strings.TrimSpace(sc.Provider))
+			if p == "" {
+				p = hp
+			}
+			if !s.isHouseProviderReady(p) {
+				missingProv = p
+				break
+			}
+		}
+		if missingProv != "" {
+			wipeSeatKeys()
+			envVar := "GROQ_API_KEY"
+			altProvider := "OpenRouter"
+			altEnvVar := "OPENROUTER_API_KEY"
+			if missingProv == "openrouter" {
+				envVar = "OPENROUTER_API_KEY"
+				altProvider = "Groq"
+				altEnvVar = "GROQ_API_KEY"
+			}
+			msg := fmt.Sprintf(
+				"House %s API key is not configured on the server. Set %s (or switch House Provider to %s in Settings and set %s), or configure BYOK keys for all 4 seats to deal a live match.",
+				strings.ToUpper(missingProv), envVar, altProvider, altEnvVar,
+			)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"code":          "house_key_missing",
+				"houseProvider": missingProv,
+				"error":         msg,
+			})
+			return
+		}
 	}
 
 	// 3. Concurrency cap
@@ -611,7 +765,7 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 	ipHash := s.hashClientIP(r)
 
 	if s.store != nil {
-		if hasHouseSeat && !s.scriptedMode {
+		if hasHouseSeat {
 			dailySpend, err := s.store.SpendSince(r.Context(), dayAgo)
 			if err == nil && s.cfg.DailyBudgetUSD > 0 && dailySpend >= s.cfg.DailyBudgetUSD {
 				deny429("Today's tavern house budget is spent. Try a BYOK match or watch a featured on-chain replay!")
@@ -637,13 +791,19 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Rotate signed 128-bit anonymous session token on match creation (anti-fixation / hijacking).
+	// Atomically reserve a live match slot under the hub lock so concurrent requests cannot race past MaxConcurrentMatches.
 	newSID := randomHex128()
-	s.setSessionCookie(w, r, newSID)
-
 	matchID := randomHex128()
 	matchCtx, cancel := context.WithCancel(context.Background())
-	active := s.hub.register(matchID, req.Mode, req.Detective, newSID, cancel)
+	active := s.hub.tryRegister(s.cfg.MaxConcurrentMatches, matchID, req.Mode, req.Detective, newSID, cancel)
+	if active == nil {
+		cancel()
+		deny429("All tavern tables are currently full. Watch a featured replay or try again in a minute!")
+		return
+	}
+
+	// Rotate signed 128-bit anonymous session token on match creation (anti-fixation / hijacking).
+	s.setSessionCookie(w, r, newSID)
 
 	go func(seatsCopy [4]engine.SeatConfig) {
 		defer cancel()
@@ -726,7 +886,7 @@ func (s *Server) handleBYOKTest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.llmControl == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "LLM connection tester unavailable in offline mode."})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "LLM connection tester is not initialized."})
 		return
 	}
 
@@ -748,7 +908,7 @@ func (s *Server) handleSetHouseProvider(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	authorized := isLoopbackRemote(r.RemoteAddr)
+	authorized := isDirectLoopback(r)
 	if !authorized {
 		expected := strings.TrimSpace(s.cfg.AdminToken)
 		provided := strings.TrimSpace(r.Header.Get("X-Admin-Token"))
@@ -791,9 +951,11 @@ func (s *Server) handleSetHouseProvider(w http.ResponseWriter, r *http.Request) 
 	s.boardCache.invalidate()
 	s.logger.Info("house model provider switched", "house_provider", target)
 
+	houseReady := s.isActiveHouseReady()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"houseProvider": target,
-		"llmReady":      s.isActiveHouseReady(),
+		"houseProvider":      target,
+		"houseKeyConfigured": houseReady,
+		"llmReady":           houseReady,
 		"houseProvidersReady": map[string]bool{
 			"groq":       s.isHouseProviderReady("groq"),
 			"openrouter": s.isHouseProviderReady("openrouter"),
@@ -825,26 +987,36 @@ func (s *Server) handleMatchEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeSSEEvent := func(ev engine.Event) {
+	writeSSEEvent := func(ev engine.Event) bool {
 		raw, err := json.Marshal(ev)
 		if err != nil {
-			return
+			return true
 		}
-		_, _ = fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.Seq, ev.Type, string(raw))
+		if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.Seq, ev.Type, string(raw)); err != nil {
+			return false
+		}
 		flusher.Flush()
+		return true
 	}
 
 	if active := s.hub.get(matchID); active != nil {
+		backlog, ch, done, subErr := active.subscribe(afterSeq)
+		if subErr != nil {
+			w.Header().Set("Retry-After", "5")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "match stream is at viewer capacity; please retry shortly"})
+			return
+		}
+		defer active.unsubscribe(ch)
+
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Connection", "keep-alive")
 		w.Header().Set("X-Accel-Buffering", "no")
 
-		backlog, ch, done := active.subscribe(afterSeq)
-		defer active.unsubscribe(ch)
-
 		for _, ev := range backlog {
-			writeSSEEvent(ev)
+			if r.Context().Err() != nil || !writeSSEEvent(ev) {
+				return
+			}
 		}
 		if done || ch == nil {
 			return
@@ -857,14 +1029,20 @@ func (s *Server) handleMatchEvents(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-r.Context().Done():
 				return
+			case <-s.shutdownCh:
+				return
 			case <-ticker.C:
-				_, _ = io.WriteString(w, ": ping\n\n")
+				if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
+					return
+				}
 				flusher.Flush()
 			case ev, open := <-ch:
 				if !open {
 					return
 				}
-				writeSSEEvent(ev)
+				if !writeSSEEvent(ev) {
+					return
+				}
 			}
 		}
 	}
@@ -891,15 +1069,20 @@ func (s *Server) handleMatchEvents(w http.ResponseWriter, r *http.Request) {
 
 	hideSpoilers := rec.Detective && rec.Status == "running"
 	for _, ev := range events {
+		if r.Context().Err() != nil {
+			return
+		}
 		if hideSpoilers && isSpoilerEvent(ev.Type) {
 			continue
 		}
-		writeSSEEvent(engine.Event{
+		if !writeSSEEvent(engine.Event{
 			Seq:     ev.Seq,
 			T:       ev.T,
 			Type:    ev.Type,
 			Payload: ev.Payload,
-		})
+		}) {
+			return
+		}
 	}
 }
 
@@ -1017,24 +1200,41 @@ func (s *Server) handleGetReplay(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getLeaderboardCached(ctx context.Context) LeaderboardResponse {
-	s.boardCache.mu.Lock()
-	if s.boardCache.cached != nil && time.Since(s.boardCache.fetched) < boardCacheTTL {
-		cp := *s.boardCache.cached
-		s.boardCache.mu.Unlock()
+	if cp, ok := s.boardCache.getFresh(boardCacheTTL); ok {
 		return cp
 	}
-	s.boardCache.mu.Unlock()
 
 	realmURL := s.cfg.GnoGnowebURL
 	if s.chainQuery != nil {
 		realmURL = s.chainQuery.RealmURL()
 	}
 
+	if !s.isChainReady() {
+		return buildLeaderboardResponse(
+			s.bundle,
+			s.activeHouseProvider(),
+			nil,
+			nil,
+			realmURL,
+			s.cfg.GnoRealmPath,
+			s.cfg.GnoChainID,
+			"empty",
+		)
+	}
+
+	// Singleflight refresh lock prevents thousands of concurrent visitors from stampeding the Gno RPC on TTL expiry.
+	s.boardCache.fetchMu.Lock()
+	defer s.boardCache.fetchMu.Unlock()
+
+	if cp, ok := s.boardCache.getFresh(boardCacheTTL); ok {
+		return cp
+	}
+
 	var modelStats []OnChainAgentStats
 	var persStats []OnChainPersonalityStats
 	source := "empty"
 
-	if s.chainQuery != nil {
+	if s.chainQuery != nil && s.isChainReady() {
 		qctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
 
@@ -1057,6 +1257,13 @@ func (s *Server) getLeaderboardCached(ctx context.Context) LeaderboardResponse {
 		}
 	}
 
+	if source != "on-chain" {
+		if stale, ok := s.boardCache.getStale(); ok {
+			stale.Source = "cached"
+			return stale
+		}
+	}
+
 	res := buildLeaderboardResponse(
 		s.bundle,
 		s.activeHouseProvider(),
@@ -1067,10 +1274,9 @@ func (s *Server) getLeaderboardCached(ctx context.Context) LeaderboardResponse {
 		s.cfg.GnoChainID,
 		source,
 	)
-	s.boardCache.mu.Lock()
-	s.boardCache.cached = &res
-	s.boardCache.fetched = time.Now()
-	s.boardCache.mu.Unlock()
+	if s.isChainReady() {
+		s.boardCache.store(res)
+	}
 	return res
 }
 
@@ -1092,13 +1298,16 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	hp := s.activeHouseProvider()
+	houseReady := s.isActiveHouseReady()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":                  "ok",
+		"live":                    true,
 		"chainId":                 s.cfg.GnoChainID,
 		"realmPath":               s.cfg.GnoRealmPath,
+		"chainReady":              s.isChainReady(),
 		"houseProvider":           hp,
-		"llmReady":                s.isActiveHouseReady(),
-		"scriptedMode":            s.scriptedMode,
+		"houseKeyConfigured":      houseReady,
+		"llmReady":                houseReady,
 		"killSwitch":              s.killSwitch.Load(),
 		"activeMatches":           s.hub.activeCount(),
 		"dailyBudgetRemainingUsd": dailyRem,
@@ -1134,17 +1343,20 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	hp := s.activeHouseProvider()
+	houseReady := s.isActiveHouseReady()
 	writeJSON(w, http.StatusOK, map[string]any{
+		"live":                   true,
 		"realmPath":              s.cfg.GnoRealmPath,
 		"realmUrl":               realmURL,
 		"chainId":                s.cfg.GnoChainID,
+		"chainReady":             s.isChainReady(),
 		"gnowebUrl":              s.cfg.GnoGnowebURL,
 		"explorerUrl":            s.cfg.GnoExplorerURL,
 		"houseProvider":          hp,
+		"houseKeyConfigured":     houseReady,
 		"houseProvidersReady":    map[string]bool{"groq": s.isHouseProviderReady("groq"), "openrouter": s.isHouseProviderReady("openrouter")},
-		"canSwitchHouseProvider": isLoopbackRemote(r.RemoteAddr),
-		"llmReady":               s.isActiveHouseReady(),
-		"scriptedMode":           s.scriptedMode,
+		"canSwitchHouseProvider": isDirectLoopback(r),
+		"llmReady":               houseReady,
 		"killSwitch":             s.killSwitch.Load(),
 		"csrfToken":              s.csrfTokenFor(sid),
 		"personalities":          s.bundle.Personalities,
@@ -1156,7 +1368,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 // --- Admin Endpoints (localhost + constant-time ADMIN_TOKEN) ---
 
 func (s *Server) authorizeAdmin(w http.ResponseWriter, r *http.Request) bool {
-	if !isLoopbackRemote(r.RemoteAddr) {
+	if !isDirectLoopback(r) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "admin endpoints are localhost-only"})
 		return false
 	}
@@ -1191,19 +1403,22 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 		totalSpend, _ = s.store.TotalSpend(r.Context())
 		matches24h, _ = s.store.CountMatchesSince(r.Context(), dayAgo)
 	}
+	houseReady := s.isActiveHouseReady()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"killSwitch":     s.killSwitch.Load(),
-		"activeMatches":  s.hub.activeCount(),
-		"matchesLast24h": matches24h,
-		"dailySpendUsd":  dailySpend,
-		"dailyBudgetUsd": s.cfg.DailyBudgetUSD,
-		"totalSpendUsd":  totalSpend,
-		"totalBudgetUsd": s.cfg.TotalBudgetUSD,
-		"houseProvider":  s.activeHouseProvider(),
-		"llmReady":       s.isActiveHouseReady(),
-		"scriptedMode":   s.scriptedMode,
-		"chainId":        s.cfg.GnoChainID,
-		"realmPath":      s.cfg.GnoRealmPath,
+		"live":               true,
+		"killSwitch":         s.killSwitch.Load(),
+		"activeMatches":      s.hub.activeCount(),
+		"matchesLast24h":     matches24h,
+		"dailySpendUsd":      dailySpend,
+		"dailyBudgetUsd":     s.cfg.DailyBudgetUSD,
+		"totalSpendUsd":      totalSpend,
+		"totalBudgetUsd":     s.cfg.TotalBudgetUSD,
+		"houseProvider":      s.activeHouseProvider(),
+		"houseKeyConfigured": houseReady,
+		"llmReady":           houseReady,
+		"chainReady":         s.isChainReady(),
+		"chainId":            s.cfg.GnoChainID,
+		"realmPath":          s.cfg.GnoRealmPath,
 	})
 }
 
@@ -1262,15 +1477,27 @@ func (s *Server) handleAdminSeedMatch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"reason": "kill switch is enabled"})
 		return
 	}
-	if !s.isActiveHouseReady() && !s.scriptedMode {
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{"reason": "House LLM API key is not configured"})
+	if !s.isChainReady() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"code":    "chain_unavailable",
+			"chainId": s.cfg.GnoChainID,
+			"error":   fmt.Sprintf("Gno.land (%s) RPC is currently unreachable. Retrying live chain connection in the background...", s.cfg.GnoChainID),
+		})
+		return
+	}
+	if !s.isActiveHouseReady() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"code":          "house_key_missing",
+			"houseProvider": hp,
+			"error":         fmt.Sprintf("House %s API key is not configured", strings.ToUpper(hp)),
+		})
 		return
 	}
 	if s.hub.activeCount() >= s.cfg.MaxConcurrentMatches {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"reason": "max concurrent matches active"})
 		return
 	}
-	if s.store != nil && !s.scriptedMode {
+	if s.store != nil {
 		dayAgo := time.Now().Add(-24 * time.Hour).Unix()
 		if ds, err := s.store.SpendSince(r.Context(), dayAgo); err == nil && s.cfg.DailyBudgetUSD > 0 && ds >= s.cfg.DailyBudgetUSD {
 			writeJSON(w, http.StatusTooManyRequests, map[string]any{"reason": "daily USD budget reached"})
@@ -1284,7 +1511,12 @@ func (s *Server) handleAdminSeedMatch(w http.ResponseWriter, r *http.Request) {
 
 	matchID := randomHex128()
 	matchCtx, cancel := context.WithCancel(context.Background())
-	active := s.hub.register(matchID, req.Mode, false, "admin-seed", cancel)
+	active := s.hub.tryRegister(s.cfg.MaxConcurrentMatches, matchID, req.Mode, false, "admin-seed", cancel)
+	if active == nil {
+		cancel()
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"reason": "max concurrent matches active"})
+		return
+	}
 
 	go func() {
 		defer cancel()

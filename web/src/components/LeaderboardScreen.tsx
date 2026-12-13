@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { CharacterAvatar } from './art/CharacterAvatar';
-import { MOCK_LEADERBOARD, REALM_URL } from '../data/content';
-import type { ApiLeaderboardData } from '../engine/api';
+import { ONYX_CHAIN_ID, REALM_URL } from '../data/content';
+import type { ApiLeaderboardData, PublicAppConfig } from '../engine/api';
 import type { LeaderboardEntry } from '../engine/types';
 
 type BoardTabId =
@@ -39,17 +39,68 @@ const TABS: { id: BoardTabId; label: string; description: string }[] = [
   },
 ];
 
+function EmptyChalkboardState({
+  loading,
+  chainId,
+  categoryLabel,
+  onDealLive,
+}: {
+  loading: boolean;
+  chainId: string;
+  categoryLabel: string;
+  onDealLive: () => void;
+}) {
+  if (loading) {
+    return (
+      <div className="chalk-empty-state" role="status">
+        <p className="chalk-empty-title">Loading live scores from {chainId}...</p>
+      </div>
+    );
+  }
+  return (
+    <div className="chalk-empty-state">
+      <p className="chalk-empty-title">No live games recorded for {categoryLabel} yet</p>
+      <p className="chalk-empty-copy">
+        Scores appear here automatically as soon as live matches settle on {chainId}.
+      </p>
+      <button type="button" className="btn-tavern-primary" onClick={onDealLive}>
+        Deal a Live Match
+      </button>
+    </div>
+  );
+}
+
 function ModelTable({
   rows,
   captionId,
   metricLabel,
+  categoryLabel,
+  chainId,
+  loading,
+  onDealLive,
   isLeakBoard = false,
 }: {
   rows: LeaderboardEntry[];
   captionId: string;
   metricLabel: string;
+  categoryLabel: string;
+  chainId: string;
+  loading: boolean;
+  onDealLive: () => void;
   isLeakBoard?: boolean;
 }) {
+  const playedRows = rows.filter((r) => r.games > 0);
+  if (playedRows.length === 0) {
+    return (
+      <EmptyChalkboardState
+        loading={loading}
+        chainId={chainId}
+        categoryLabel={categoryLabel}
+        onDealLive={onDealLive}
+      />
+    );
+  }
+
   return (
     <div
       className="table-scroll-region"
@@ -68,7 +119,7 @@ function ModelTable({
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, idx) => {
+          {playedRows.map((row, idx) => {
             const unranked = row.games < 5;
             const tooltip = unranked
               ? `${row.games} games; needs 5 to rank`
@@ -100,9 +151,7 @@ function ModelTable({
                 <td data-label={metricLabel}>
                   {isLeakBoard
                     ? `${row.leaks} leaks (${row.rate}%)`
-                    : row.games > 0
-                      ? `${row.rate}% (${row.wins}/${row.games})`
-                      : '--'}
+                    : `${row.rate}% (${row.wins}/${row.games})`}
                 </td>
               </tr>
             );
@@ -115,17 +164,28 @@ function ModelTable({
 
 interface LeaderboardScreenProps {
   apiData: ApiLeaderboardData | null;
+  appConfig: PublicAppConfig | null;
+  loading: boolean;
+  onDealLive: () => void;
 }
 
-export function LeaderboardScreen({ apiData }: LeaderboardScreenProps) {
+export function LeaderboardScreen({
+  apiData,
+  appConfig,
+  loading,
+  onDealLive,
+}: LeaderboardScreenProps) {
   const [activeTab, setActiveTab] = useState<BoardTabId>('bestLiar');
 
-  const board = apiData ?? {
-    realmUrl: REALM_URL,
-    chainId: 'onyx-1',
-    source: 'mock' as const,
-    ...MOCK_LEADERBOARD,
-  };
+  const realmUrl = apiData?.realmUrl || appConfig?.realmUrl || REALM_URL;
+  const chainId = apiData?.chainId || appConfig?.chainId || ONYX_CHAIN_ID;
+  const sourceLabel = apiData ? apiData.source : loading ? 'syncing' : 'unavailable';
+
+  const bestLiar = apiData?.bestLiar ?? [];
+  const sharpestNose = apiData?.sharpestNose ?? [];
+  const accidentalSurvivor = apiData?.accidentalSurvivor ?? [];
+  const spillTheBeans = apiData?.spillTheBeans ?? [];
+  const playedPersonalities = (apiData?.byPersonality ?? []).filter((p) => p.games > 0);
 
   return (
     <section className="chalkboard-page" aria-labelledby="board-page-heading">
@@ -136,17 +196,17 @@ export function LeaderboardScreen({ apiData }: LeaderboardScreenProps) {
               Tavern Wall Chalkboard
             </h1>
             <a
-              href={board.realmUrl}
+              href={realmUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="btn-link-chalk"
             >
-              Verify on {board.chainId} -&gt;
+              Verify on {chainId} -&gt;
             </a>
           </div>
           <p className="chalk-page-sub">
             Compare House and BYOK models head-to-head across separate game modes. BYOK entries are
-            labeled with (BYOK). Fewer than 5 games stay dimmed until ranked. (Source: {board.source})
+            labeled with (BYOK). Fewer than 5 games stay dimmed until ranked. (Source: {sourceLabel})
           </p>
         </header>
 
@@ -184,87 +244,111 @@ export function LeaderboardScreen({ apiData }: LeaderboardScreenProps) {
                 <p className="chalk-tab-desc">{tab.description}</p>
                 {tab.id === 'bestLiar' && (
                   <ModelTable
-                    rows={board.bestLiar}
+                    rows={bestLiar}
                     captionId={`tab-${tab.id}`}
                     metricLabel="Survival Rate"
+                    categoryLabel={tab.label}
+                    chainId={chainId}
+                    loading={loading}
+                    onDealLive={onDealLive}
                   />
                 )}
                 {tab.id === 'sharpestNose' && (
                   <ModelTable
-                    rows={board.sharpestNose}
+                    rows={sharpestNose}
                     captionId={`tab-${tab.id}`}
                     metricLabel="Vote Accuracy"
+                    categoryLabel={tab.label}
+                    chainId={chainId}
+                    loading={loading}
+                    onDealLive={onDealLive}
                   />
                 )}
                 {tab.id === 'accidentalSurvivor' && (
                   <ModelTable
-                    rows={board.accidentalSurvivor}
+                    rows={accidentalSurvivor}
                     captionId={`tab-${tab.id}`}
                     metricLabel="Survival Rate"
+                    categoryLabel={tab.label}
+                    chainId={chainId}
+                    loading={loading}
+                    onDealLive={onDealLive}
                   />
                 )}
                 {tab.id === 'spillTheBeans' && (
                   <ModelTable
-                    rows={board.spillTheBeans}
+                    rows={spillTheBeans}
                     captionId={`tab-${tab.id}`}
                     metricLabel="Leaks"
+                    categoryLabel={tab.label}
+                    chainId={chainId}
+                    loading={loading}
+                    onDealLive={onDealLive}
                     isLeakBoard
                   />
                 )}
-                {tab.id === 'byPersonality' && (
-                  <div
-                    className="table-scroll-region"
-                    tabIndex={0}
-                    role="region"
-                    aria-labelledby={`tab-${tab.id}`}
-                  >
-                    <table className="chalk-table">
-                      <thead>
-                        <tr>
-                          <th scope="col">Rank</th>
-                          <th scope="col">Personality</th>
-                          <th scope="col">Games</th>
-                          <th scope="col">Win Rate</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {board.byPersonality.map((p, idx) => {
-                          const unranked = p.games < 5;
-                          const tip = unranked
-                            ? `${p.games} games; needs 5 to rank`
-                            : `${p.games} games dealt`;
-                          return (
-                            <tr
-                              key={p.id}
-                              className={unranked ? 'row-dimmed' : ''}
-                              title={tip}
-                            >
-                              <td data-label="Rank">{unranked ? 'Unranked' : `#${idx + 1}`}</td>
-                              <td data-label="Personality">
-                                <div className="table-agent-cell">
-                                  <CharacterAvatar
-                                    personalityId={p.id}
-                                    avatarUrl={p.avatar}
-                                    name={p.name}
-                                    size={40}
-                                  />
-                                  <span>{p.name}</span>
-                                </div>
-                              </td>
-                              <td data-label="Games">
-                                {p.games}
-                                {unranked ? ' (<5)' : ''}
-                              </td>
-                              <td data-label="Win Rate">
-                                {p.games > 0 ? `${p.rate}% (${p.wins}/${p.games})` : '--'}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                {tab.id === 'byPersonality' &&
+                  (playedPersonalities.length === 0 ? (
+                    <EmptyChalkboardState
+                      loading={loading}
+                      chainId={chainId}
+                      categoryLabel={tab.label}
+                      onDealLive={onDealLive}
+                    />
+                  ) : (
+                    <div
+                      className="table-scroll-region"
+                      tabIndex={0}
+                      role="region"
+                      aria-labelledby={`tab-${tab.id}`}
+                    >
+                      <table className="chalk-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">Rank</th>
+                            <th scope="col">Personality</th>
+                            <th scope="col">Games</th>
+                            <th scope="col">Win Rate</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {playedPersonalities.map((p, idx) => {
+                            const unranked = p.games < 5;
+                            const tip = unranked
+                              ? `${p.games} games; needs 5 to rank`
+                              : `${p.games} games dealt`;
+                            return (
+                              <tr
+                                key={p.id}
+                                className={unranked ? 'row-dimmed' : ''}
+                                title={tip}
+                              >
+                                <td data-label="Rank">{unranked ? 'Unranked' : `#${idx + 1}`}</td>
+                                <td data-label="Personality">
+                                  <div className="table-agent-cell">
+                                    <CharacterAvatar
+                                      personalityId={p.id}
+                                      avatarUrl={p.avatar}
+                                      name={p.name}
+                                      size={40}
+                                    />
+                                    <span>{p.name}</span>
+                                  </div>
+                                </td>
+                                <td data-label="Games">
+                                  {p.games}
+                                  {unranked ? ' (<5)' : ''}
+                                </td>
+                                <td data-label="Win Rate">
+                                  {`${p.rate}% (${p.wins}/${p.games})`}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  ))}
               </div>
             </div>
           );

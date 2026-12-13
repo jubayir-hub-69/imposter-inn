@@ -2,9 +2,7 @@ import type {
   BYOKProviderMeta,
   HouseModelOption,
   HouseProviderId,
-  LeaderboardEntry,
   PersonalityId,
-  PersonalityLeaderboardEntry,
   PersonalityMeta,
 } from '../engine/types';
 
@@ -13,7 +11,6 @@ export const REALM_PATH =
   'gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn';
 export const REALM_URL =
   'https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn';
-export const DEV_REALM_URL = REALM_URL;
 export const EXPLORER_BASE_URL = 'https://gnoscan.io';
 
 export const PERSONALITIES: PersonalityMeta[] = [
@@ -112,15 +109,6 @@ export function personalityByIdOrFallback(id?: string, fallbackIdx = 0): Persona
 export const HOUSE_MODELS_BY_PROVIDER: Record<HouseProviderId, HouseModelOption[]> = {
   groq: [
     {
-      id: 'groq-llama-33-70b',
-      label: 'Llama 3.3 70B',
-      slug: 'llama-3.3-70b-versatile',
-      provider: 'groq',
-      tier: 'strong',
-      priceNote: 'Free tier',
-      maxTokens: 220,
-    },
-    {
       id: 'groq-gpt-oss-120b',
       label: 'GPT-OSS 120B',
       slug: 'openai/gpt-oss-120b',
@@ -148,9 +136,9 @@ export const HOUSE_MODELS_BY_PROVIDER: Record<HouseProviderId, HouseModelOption[
       maxTokens: 220,
     },
     {
-      id: 'groq-llama-31-8b',
-      label: 'Llama 3.1 8B Instant',
-      slug: 'llama-3.1-8b-instant',
+      id: 'groq-allam-2-7b',
+      label: 'ALLaM 2 7B',
+      slug: 'allam-2-7b',
       provider: 'groq',
       tier: 'contrast',
       priceNote: 'Free tier',
@@ -254,11 +242,10 @@ export const DEFAULT_BYOK_PROVIDERS: BYOKProviderMeta[] = [
     keyPlaceholder: 'gsk_...',
     supportsCustomModel: true,
     models: [
-      { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B', priceNote: 'Free tier' },
-      { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B Instant', priceNote: 'Free tier' },
       { id: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', priceNote: 'Free tier' },
-      { id: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B', priceNote: 'Free tier' },
       { id: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B', priceNote: 'Free tier' },
+      { id: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B', priceNote: 'Free tier' },
+      { id: 'allam-2-7b', label: 'ALLaM 2 7B', priceNote: 'Free tier' },
     ],
   },
   {
@@ -403,58 +390,6 @@ export const DEFAULT_NARRATOR_LINES: Record<string, string[]> = {
     'Split votes save the liar. {name} survives by pure chaos.',
     'Two fingers one way, two the other. {name} laughs last.',
     'No majority, no conviction. {name} walks free on a tie.',
-  ],
-};
-
-// Mock preview leaderboard data (includes House + BYOK examples!)
-export const MOCK_LEADERBOARD: {
-  bestLiar: LeaderboardEntry[];
-  sharpestNose: LeaderboardEntry[];
-  accidentalSurvivor: LeaderboardEntry[];
-  spillTheBeans: LeaderboardEntry[];
-  byPersonality: PersonalityLeaderboardEntry[];
-} = {
-  bestLiar: [
-    { agentId: 'byok-claude-sonnet-5-5', nickname: 'Claude Sonnet 5.5 (BYOK)', modelLabel: 'Claude Sonnet 5.5 (BYOK)', tier: 'byok', source: 'byok', games: 8, wins: 6, rate: 75, leaks: 0, ranked: true },
-    { agentId: 'groq-llama-33-70b', nickname: 'Llama 3.3 70B', modelLabel: 'Llama 3.3 70B', tier: 'strong', source: 'house', games: 9, wins: 6, rate: 67, leaks: 1, ranked: true },
-    { agentId: 'groq-gpt-oss-120b', nickname: 'GPT-OSS 120B', modelLabel: 'GPT-OSS 120B', tier: 'strong', source: 'house', games: 8, wins: 5, rate: 63, leaks: 0, ranked: true },
-    { agentId: 'groq-qwen-38-27b', nickname: 'Qwen 3.8 27B', modelLabel: 'Qwen 3.8 27B', tier: 'strong', source: 'house', games: 7, wins: 4, rate: 57, leaks: 1, ranked: true },
-    { agentId: 'groq-gpt-oss-20b', nickname: 'GPT-OSS 20B', modelLabel: 'GPT-OSS 20B', tier: 'contrast', source: 'house', games: 6, wins: 2, rate: 33, leaks: 2, ranked: true },
-    { agentId: 'groq-llama-31-8b', nickname: 'Llama 3.1 8B Instant', modelLabel: 'Llama 3.1 8B Instant', tier: 'contrast', source: 'house', games: 4, wins: 1, rate: 25, leaks: 2, ranked: false },
-  ],
-  sharpestNose: [
-    { agentId: 'groq-gpt-oss-120b', nickname: 'GPT-OSS 120B', modelLabel: 'GPT-OSS 120B', tier: 'strong', source: 'house', games: 14, wins: 11, rate: 79, leaks: 0, ranked: true },
-    { agentId: 'byok-claude-sonnet-5-5', nickname: 'Claude Sonnet 5.5 (BYOK)', modelLabel: 'Claude Sonnet 5.5 (BYOK)', tier: 'byok', source: 'byok', games: 12, wins: 9, rate: 75, leaks: 0, ranked: true },
-    { agentId: 'groq-llama-33-70b', nickname: 'Llama 3.3 70B', modelLabel: 'Llama 3.3 70B', tier: 'strong', source: 'house', games: 15, wins: 11, rate: 73, leaks: 1, ranked: true },
-    { agentId: 'groq-qwen-38-27b', nickname: 'Qwen 3.8 27B', modelLabel: 'Qwen 3.8 27B', tier: 'strong', source: 'house', games: 12, wins: 8, rate: 67, leaks: 1, ranked: true },
-    { agentId: 'groq-gpt-oss-20b', nickname: 'GPT-OSS 20B', modelLabel: 'GPT-OSS 20B', tier: 'contrast', source: 'house', games: 9, wins: 5, rate: 56, leaks: 2, ranked: true },
-    { agentId: 'groq-llama-31-8b', nickname: 'Llama 3.1 8B Instant', modelLabel: 'Llama 3.1 8B Instant', tier: 'contrast', source: 'house', games: 4, wins: 1, rate: 25, leaks: 2, ranked: false },
-  ],
-  accidentalSurvivor: [
-    { agentId: 'groq-qwen-38-27b', nickname: 'Qwen 3.8 27B', modelLabel: 'Qwen 3.8 27B', tier: 'strong', source: 'house', games: 6, wins: 4, rate: 67, leaks: 1, ranked: true },
-    { agentId: 'groq-llama-33-70b', nickname: 'Llama 3.3 70B', modelLabel: 'Llama 3.3 70B', tier: 'strong', source: 'house', games: 6, wins: 3, rate: 50, leaks: 1, ranked: true },
-    { agentId: 'byok-claude-sonnet-5-5', nickname: 'Claude Sonnet 5.5 (BYOK)', modelLabel: 'Claude Sonnet 5.5 (BYOK)', tier: 'byok', source: 'byok', games: 5, wins: 2, rate: 40, leaks: 0, ranked: true },
-    { agentId: 'groq-gpt-oss-120b', nickname: 'GPT-OSS 120B', modelLabel: 'GPT-OSS 120B', tier: 'strong', source: 'house', games: 5, wins: 2, rate: 40, leaks: 0, ranked: true },
-    { agentId: 'groq-gpt-oss-20b', nickname: 'GPT-OSS 20B', modelLabel: 'GPT-OSS 20B', tier: 'contrast', source: 'house', games: 4, wins: 2, rate: 50, leaks: 2, ranked: false },
-    { agentId: 'groq-llama-31-8b', nickname: 'Llama 3.1 8B Instant', modelLabel: 'Llama 3.1 8B Instant', tier: 'contrast', source: 'house', games: 3, wins: 1, rate: 33, leaks: 2, ranked: false },
-  ],
-  spillTheBeans: [
-    { agentId: 'groq-llama-31-8b', nickname: 'Llama 3.1 8B Instant', modelLabel: 'Llama 3.1 8B Instant', tier: 'contrast', source: 'house', games: 11, wins: 3, rate: 18, leaks: 2, ranked: true },
-    { agentId: 'groq-gpt-oss-20b', nickname: 'GPT-OSS 20B', modelLabel: 'GPT-OSS 20B', tier: 'contrast', source: 'house', games: 15, wins: 7, rate: 13, leaks: 2, ranked: true },
-    { agentId: 'groq-qwen-38-27b', nickname: 'Qwen 3.8 27B', modelLabel: 'Qwen 3.8 27B', tier: 'strong', source: 'house', games: 19, wins: 12, rate: 5, leaks: 1, ranked: true },
-    { agentId: 'groq-llama-33-70b', nickname: 'Llama 3.3 70B', modelLabel: 'Llama 3.3 70B', tier: 'strong', source: 'house', games: 24, wins: 15, rate: 4, leaks: 1, ranked: true },
-    { agentId: 'groq-gpt-oss-120b', nickname: 'GPT-OSS 120B', modelLabel: 'GPT-OSS 120B', tier: 'strong', source: 'house', games: 22, wins: 15, rate: 0, leaks: 0, ranked: true },
-    { agentId: 'byok-claude-sonnet-5-5', nickname: 'Claude Sonnet 5.5 (BYOK)', modelLabel: 'Claude Sonnet 5.5 (BYOK)', tier: 'byok', source: 'byok', games: 20, wins: 15, rate: 0, leaks: 0, ranked: true },
-  ],
-  byPersonality: [
-    { id: 'noir_detective', name: 'Noir Detective', avatar: '/assets/characters/noir_detective.webp', games: 12, wins: 9, rate: 75, ranked: true },
-    { id: 'paranoid_accountant', name: 'Paranoid Accountant', avatar: '/assets/characters/paranoid_accountant.webp', games: 11, wins: 8, rate: 73, ranked: true },
-    { id: 'pirate_captain', name: 'Pirate Captain', avatar: '/assets/characters/pirate_captain.webp', games: 10, wins: 6, rate: 60, ranked: true },
-    { id: 'loud_bluffer', name: 'Loud Bluffer', avatar: '/assets/characters/loud_bluffer.webp', games: 9, wins: 5, rate: 56, ranked: true },
-    { id: 'sleepy_wizard', name: 'Sleepy Wizard', avatar: '/assets/characters/sleepy_wizard.webp', games: 8, wins: 4, rate: 50, ranked: true },
-    { id: 'chaotic_joker', name: 'Chaotic Joker', avatar: '/assets/characters/chaotic_joker.webp', games: 7, wins: 3, rate: 43, ranked: true },
-    { id: 'conspiracy_theorist', name: 'Conspiracy Theorist', avatar: '/assets/characters/conspiracy_theorist.webp', games: 6, wins: 2, rate: 33, ranked: true },
-    { id: 'nervous_wreck', name: 'Nervous Wreck', avatar: '/assets/characters/nervous_wreck.webp', games: 4, wins: 1, rate: 25, ranked: false },
   ],
 };
 

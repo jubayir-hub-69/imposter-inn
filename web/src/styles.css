@@ -737,6 +737,71 @@ select:focus-visible,
   font-size: 0.92rem;
 }
 
+.deal-notice-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.live-readiness-banner {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(224, 139, 38, 0.14);
+  border: 2px solid var(--lantern-amber);
+  color: #ffe5ad;
+  font-size: 0.9rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.live-readiness-err {
+  background: rgba(168, 36, 28, 0.28);
+  border-color: #e05248;
+  color: #ffd7d4;
+}
+
+.live-readiness-byok-ok {
+  background: rgba(31, 95, 65, 0.24);
+  border-color: #48ba87;
+  color: #d6fceb;
+}
+
+.live-readiness-copy {
+  flex: 1;
+  min-width: 240px;
+  line-height: 1.5;
+}
+
+.live-readiness-copy code,
+.provider-switch-desc code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.84em;
+  background: rgba(18, 11, 7, 0.72);
+  border: 1px solid rgba(247, 201, 92, 0.35);
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: #ffe7a8;
+}
+
+.live-readiness-byok-note {
+  color: var(--mint-ok);
+  font-weight: 700;
+}
+
+.live-readiness-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
 /* --- Deal Controls Bar --- */
 .deal-bar {
   margin-top: 18px;
@@ -2571,6 +2636,78 @@ dialog.tavern-dialog::backdrop {
   color: #a9c4b4;
 }
 
+/* --- Live Empty States (Tavern Wood & Chalkboard) --- */
+.tavern-empty-state {
+  background: rgba(22, 13, 8, 0.72);
+  border: 2px dashed #6b4327;
+  border-radius: 12px;
+  padding: 28px 20px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.tavern-empty-compact {
+  padding: 20px 16px;
+}
+
+.empty-state-title {
+  margin: 0;
+  font-family: var(--font-accent);
+  font-size: 1.08rem;
+  color: #ffe399;
+}
+
+.empty-state-copy {
+  margin: 0;
+  max-width: 520px;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.empty-state-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.chalk-empty-state {
+  border: 2px dashed var(--chalk-line);
+  border-radius: 10px;
+  padding: 24px 18px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--chalk-ink);
+}
+
+.chalk-empty-compact {
+  padding: 18px 14px;
+}
+
+.chalk-empty-title {
+  margin: 0;
+  font-family: var(--font-accent);
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: var(--chalk-ink);
+}
+
+.chalk-empty-copy {
+  margin: 0;
+  max-width: 440px;
+  font-size: 0.86rem;
+  color: #b8cebf;
+}
+
 /* --- Replays & About Pages --- */
 .replays-page,
 .about-page {
@@ -2610,27 +2747,6 @@ dialog.tavern-dialog::backdrop {
 .replay-card-sub {
   margin: 0;
   font-size: 0.86rem;
-  color: var(--text-muted);
-}
-
-.replay-seats-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  padding: 8px 0;
-}
-
-.replay-mini-seat {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 3px;
-  font-size: 0.74rem;
-}
-
-.replay-mini-seat small {
-  font-size: 0.68rem;
   color: var(--text-muted);
 }
 
@@ -2825,6 +2941,7 @@ dialog.tavern-dialog::backdrop {
   }
   .home-lower-grid,
   .replays-grid,
+  .replays-shelf-grid,
   .about-grid {
     grid-template-columns: 1fr;
   }

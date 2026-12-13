@@ -88,9 +88,36 @@ type LeaderboardResponse struct {
 }
 
 type leaderboardCache struct {
+	fetchMu sync.Mutex
 	mu      sync.Mutex
 	cached  *LeaderboardResponse
 	fetched time.Time
+}
+
+func (lc *leaderboardCache) getFresh(ttl time.Duration) (LeaderboardResponse, bool) {
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	if lc.cached != nil && time.Since(lc.fetched) < ttl {
+		return *lc.cached, true
+	}
+	return LeaderboardResponse{}, false
+}
+
+func (lc *leaderboardCache) getStale() (LeaderboardResponse, bool) {
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	if lc.cached != nil {
+		return *lc.cached, true
+	}
+	return LeaderboardResponse{}, false
+}
+
+func (lc *leaderboardCache) store(res LeaderboardResponse) {
+	lc.mu.Lock()
+	cp := res
+	lc.cached = &cp
+	lc.fetched = time.Now()
+	lc.mu.Unlock()
 }
 
 func (lc *leaderboardCache) invalidate() {

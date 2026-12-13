@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Verifies RPC chain ID matches GNO_CHAIN_ID and checks ugnot balances for dealer + 8 agents.
-# Reads addresses from scripts/addresses.json or gnokey list. Never prints mnemonics.
+# Reads addresses from scripts/testnet_addresses.json (or ADDR_FILE). Never prints mnemonics.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ -f "$ROOT_DIR/.env" ]; then

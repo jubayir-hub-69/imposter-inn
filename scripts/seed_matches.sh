@@ -54,12 +54,20 @@ base_url = sys.argv[3].rstrip("/")
 count = int(sys.argv[4])
 dry_run = int(sys.argv[5]) == 1
 
+def strip_env_val(raw: str) -> str:
+    v = raw.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+        return v[1:-1]
+    if " #" in v:
+        v = v.split(" #", 1)[0].strip()
+    return v
+
 house_provider = "groq"
 if env_file.exists():
     for line in env_file.read_text(encoding="utf-8").splitlines():
         s = line.strip()
         if s.startswith("HOUSE_PROVIDER="):
-            val = s.split("=", 1)[1].strip().strip('"').strip("'").lower()
+            val = strip_env_val(s.split("=", 1)[1]).lower()
             if val in ("groq", "openrouter"):
                 house_provider = val
             break
@@ -74,7 +82,7 @@ if env_file.exists():
     for line in env_file.read_text(encoding="utf-8").splitlines():
         s = line.strip()
         if s.startswith("ADMIN_TOKEN="):
-            admin_token = s.split("=", 1)[1].strip().strip('"').strip("'")
+            admin_token = strip_env_val(s.split("=", 1)[1])
             break
 
 # Build balanced schedule: ~60% knowing, ~40% chaos, rotating all active house models evenly

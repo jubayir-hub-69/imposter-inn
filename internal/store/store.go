@@ -52,12 +52,16 @@ func Open(dbPath string) (*Store, error) {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
 	db.SetMaxOpenConns(1) // SQLite single-writer safety
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)
 
 	pragmas := []string{
 		"PRAGMA journal_mode=WAL;",
 		"PRAGMA synchronous=NORMAL;",
 		"PRAGMA busy_timeout=5000;",
 		"PRAGMA foreign_keys=ON;",
+		"PRAGMA temp_store=MEMORY;",
+		"PRAGMA wal_autocheckpoint=1000;",
 	}
 	for _, p := range pragmas {
 		if _, err := db.Exec(p); err != nil {
@@ -100,6 +104,9 @@ CREATE TABLE IF NOT EXISTS matches (
 );
 CREATE INDEX IF NOT EXISTS idx_matches_created ON matches(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_matches_status ON matches(status);
+CREATE INDEX IF NOT EXISTS idx_matches_status_featured_created ON matches(status, featured DESC, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_matches_visitor_created ON matches(visitor_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_matches_iphash_created ON matches(ip_hash, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS events (
 	match_id TEXT NOT NULL,
@@ -229,7 +236,7 @@ FROM events WHERE match_id=? AND seq>? ORDER BY seq ASC`, matchID, afterSeq)
 		return nil, err
 	}
 	defer rows.Close()
-	var out []StoredEvent
+	out := make([]StoredEvent, 0)
 	for rows.Next() {
 		var ev StoredEvent
 		var payload string
@@ -263,7 +270,7 @@ FROM matches WHERE status='settled'`
 		return nil, err
 	}
 	defer rows.Close()
-	var out []MatchRecord
+	out := make([]MatchRecord, 0)
 	for rows.Next() {
 		var m MatchRecord
 		var det, feat int

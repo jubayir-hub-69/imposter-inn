@@ -232,7 +232,7 @@ func TestHouseSwitchIndependentOfBYOKAndClaudeProtocol(t *testing.T) {
 	houseView := sampleSeatView(false, "Sushi", "")
 	houseView.SeatIdx = 0
 	houseView.Seats[0] = engine.SeatAssignment{
-		Idx: 0, Source: "house", Provider: "groq", ModelSlug: "llama-3.3-70b-versatile", MaxTokens: 220,
+		Idx: 0, Source: "house", Provider: "groq", ModelSlug: "openai/gpt-oss-120b", MaxTokens: 220,
 	}
 	if _, err := client.Answer(context.Background(), houseView, ""); err != nil {
 		t.Fatalf("house groq answer failed: %v", err)
@@ -241,7 +241,7 @@ func TestHouseSwitchIndependentOfBYOKAndClaudeProtocol(t *testing.T) {
 		t.Fatalf("expected 1 groq hit, got %d", groqHits)
 	}
 
-	// Switch house provider to openrouter — BYOK Claude seat must remain completely unaffected!
+	// Switch house provider to openrouter; BYOK Claude seat must remain completely unaffected!
 	if err := client.SetHouseProvider("openrouter"); err != nil {
 		t.Fatalf("SetHouseProvider failed: %v", err)
 	}
@@ -305,5 +305,92 @@ func TestClientRedactsKeyAndRespectsTimeout(t *testing.T) {
 	testRes := client.TestConnection(context.Background(), "openrouter", fakeSecretKey, "openai/gpt-6-luna")
 	if testRes.OK || strings.Contains(testRes.Error, fakeSecretKey) {
 		t.Fatalf("TestConnection failed to reject or leaked key: %+v", testRes)
+	}
+}
+
+func TestOpenRouterMandatoryReasoningFallbackAndTestConnectionMaxTokens(t *testing.T) {
+	const orKey = "test-openrouter-reasoning-key-001"
+	const groqKey = "test-groq-reasoning-key-002"
+
+	var orAttempts int
+	orSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		orAttempts++
+		var req chatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad json", http.StatusBadRequest)
+			return
+		}
+		if req.Reasoning != nil && req.Reasoning.Effort == "none" {
+			http.Error(w, `{"error":{"message":"Reasoning is mandatory for this endpoint and cannot be disabled."}}`, http.StatusBadRequest)
+			return
+		}
+		if req.Reasoning == nil || req.Reasoning.Effort != "low" || !req.Reasoning.Exclude {
+			http.Error(w, "expected reasoning effort=low exclude=true on retry", http.StatusBadRequest)
+			return
+		}
+		if req.MaxTokens < 220 {
+			http.Error(w, "expected max_tokens >= 220 on retry", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": `{"thought":"Reasoning fallback worked","text":"Crisp reply."}`}},
+			},
+			"usage": map[string]any{"prompt_tokens": 50, "completion_tokens": 25},
+		})
+	}))
+	defer orSrv.Close()
+
+	var groqMaxTok int
+	groqSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad json", http.StatusBadRequest)
+			return
+		}
+		groqMaxTok = req.MaxTokens
+		if req.MaxTokens < 220 {
+			http.Error(w, `{"error":{"code":"json_validate_failed","failed_generation":""}}`, http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": `{"ok":true}`}},
+			},
+		})
+	}))
+	defer groqSrv.Close()
+
+	cfg := &config.Config{
+		HouseProvider:      "openrouter",
+		OpenRouterAPIKey:   orKey,
+		OpenRouterBaseURL:  orSrv.URL,
+		GroqAPIKey:         groqKey,
+		GroqBaseURL:        groqSrv.URL,
+		LLMTimeoutSeconds:  5,
+		LLMMaxOutputTokens: 120,
+		LLMTemperature:     0.7,
+	}
+	client := NewClient(cfg, nil, nil)
+
+	view := sampleSeatView(false, "Sushi", "")
+	view.SeatIdx = 0
+	view.Seats[0] = engine.SeatAssignment{
+		Idx: 0, Source: "house", Provider: "openrouter", ModelSlug: "openai/gpt-oss-20b", MaxTokens: 120,
+	}
+	mv, err := client.Answer(context.Background(), view, "")
+	if err != nil {
+		t.Fatalf("expected OpenRouter mandatory-reasoning retry to succeed, got err: %v", err)
+	}
+	if orAttempts != 2 || mv.Text != "Crisp reply." {
+		t.Fatalf("expected 2 attempts and valid answer, got attempts=%d mv=%+v", orAttempts, mv)
+	}
+
+	res := client.TestConnection(context.Background(), "groq", groqKey, "openai/gpt-oss-120b")
+	if !res.OK {
+		t.Fatalf("expected Groq TestConnection to succeed with max_tokens=220, got error: %s", res.Error)
+	}
+	if groqMaxTok != 220 {
+		t.Fatalf("expected TestConnection max_tokens=220, got %d", groqMaxTok)
 	}
 }

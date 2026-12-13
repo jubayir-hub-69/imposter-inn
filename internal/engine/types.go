@@ -42,7 +42,7 @@ type MatchRequest struct {
 	HouseProvider string // Active house provider ("groq" | "openrouter"); affects ONLY house seats
 	Seats         [4]SeatConfig
 	HasSeatSpecs  bool
-	SeatAgentIDs  [4]string // Legacy house-only shorthand (kept compatible with CLI & tests)
+	SeatAgentIDs  [4]string // Legacy house-only shorthand (kept compatible with admin seeding and tests)
 	Detective     bool
 	VisitorID     string
 	IPHash        string
@@ -133,8 +133,7 @@ type AgentProvider interface {
 	Vote(ctx context.Context, view SeatView, retryHint string) (VoteMove, error)
 }
 
-// ChainBackend abstracts on-chain referee calls so engine unit tests can run offline with a mock
-// while production and E2E run against the live Gno chain client.
+// ChainBackend defines the on-chain referee interface implemented by the live Gno chain client.
 type ChainBackend interface {
 	AddressForRole(role string) (string, error)
 	RealmPath() string

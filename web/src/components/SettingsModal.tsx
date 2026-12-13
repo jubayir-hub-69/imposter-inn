@@ -90,10 +90,9 @@ export function SettingsModal({
     setStatusMsg(null);
 
     if (!backendConnected) {
-      onHouseProviderChanged(target);
       setStatusMsg({
-        kind: 'ok',
-        text: `Preview house models switched to ${target === 'groq' ? 'Groq' : 'OpenRouter'} (standalone mode).`,
+        kind: 'err',
+        text: 'Live server API is unreachable. Start the Go server to switch house provider.',
       });
       return;
     }
@@ -163,7 +162,8 @@ export function SettingsModal({
                 </span>
               </div>
               <span className="provider-switch-desc">
-                Default free-tier LPU house models (Llama 3.3 70B, GPT-OSS, Qwen 3.8).
+                Default free-tier LPU house models (GPT-OSS 120B, Qwen 3.8 27B, GPT-OSS 20B, ALLaM 2 7B). Requires{' '}
+                <code>GROQ_API_KEY</code> on the server.
               </span>
             </button>
 
@@ -183,6 +183,7 @@ export function SettingsModal({
               </div>
               <span className="provider-switch-desc">
                 Multi-family cheap &amp; free router (DeepSeek V4.1 Flash, GPT-6 Luna, Claude Haiku 5.5, Gemini).
+                Requires <code>OPENROUTER_API_KEY</code> on the server.
               </span>
             </button>
           </div>

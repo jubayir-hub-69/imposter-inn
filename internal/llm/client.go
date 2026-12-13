@@ -78,6 +78,14 @@ func NewClient(cfg *config.Config, st *store.Store, logger *slog.Logger) *Client
 		houseProvider: hp,
 		httpClient: &http.Client{
 			Timeout: timeout + 5*time.Second,
+			Transport: &http.Transport{
+				Proxy:                 http.ProxyFromEnvironment,
+				MaxIdleConns:          100,
+				MaxIdleConnsPerHost:   32,
+				IdleConnTimeout:       90 * time.Second,
+				TLSHandshakeTimeout:   10 * time.Second,
+				ExpectContinueTimeout: 1 * time.Second,
+			},
 		},
 		logger:            logger,
 		prices:            make(map[string]modelPrice),
@@ -231,7 +239,7 @@ func (c *Client) TestConnection(ctx context.Context, providerID, apiKey, modelID
 		model,
 		"You are a connection verifier. Reply with a short JSON object only.",
 		`Reply strictly with {"ok":true}`,
-		24,
+		220,
 		0.0,
 		false, // Never charge BYOK test calls to house budget ledger
 		"",
@@ -513,10 +521,22 @@ func (c *Client) invokeProvider(
 	if protocol == "anthropic" {
 		text, usage, err = c.callAnthropic(callCtx, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, maxTok, temp)
 	} else {
-		text, usage, err = c.callOpenAICompat(callCtx, providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, maxTok, temp, false)
+		useMaxComp := false
+		effort := "none"
+		curMaxTok := maxTok
+		text, usage, err = c.callOpenAICompat(callCtx, providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, curMaxTok, temp, useMaxComp, effort)
+		// Some OpenRouter reasoning endpoints reject reasoning.effort="none" with HTTP 400; retry with effort="low" and maxTok >= 220.
+		if providerID == "openrouter" && isMandatoryReasoningErr(err) {
+			effort = "low"
+			if curMaxTok < 220 {
+				curMaxTok = 220
+			}
+			text, usage, err = c.callOpenAICompat(callCtx, providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, curMaxTok, temp, useMaxComp, effort)
+		}
 		// Some newer OpenAI / reasoning models require max_completion_tokens instead of max_tokens.
 		if err != nil && strings.Contains(strings.ToLower(err.Error()), "max_completion_tokens") {
-			text, usage, err = c.callOpenAICompat(callCtx, providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, maxTok, temp, true)
+			useMaxComp = true
+			text, usage, err = c.callOpenAICompat(callCtx, providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, curMaxTok, temp, useMaxComp, effort)
 		}
 	}
 	if err != nil {
@@ -533,12 +553,23 @@ func (c *Client) invokeProvider(
 	return text, usage, nil
 }
 
+func isMandatoryReasoningErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "http 400") &&
+		strings.Contains(msg, "reasoning") &&
+		(strings.Contains(msg, "mandatory") || strings.Contains(msg, "cannot be disabled") || strings.Contains(msg, "required"))
+}
+
 func (c *Client) callOpenAICompat(
 	ctx context.Context,
 	providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt string,
 	maxTok int,
 	temp float64,
 	useMaxCompletionTokens bool,
+	reasoningEffort string,
 ) (string, usageStats, error) {
 	reqBody := chatRequest{
 		Model: modelSlug,
@@ -556,7 +587,10 @@ func (c *Client) callOpenAICompat(
 	}
 
 	if providerID == "openrouter" {
-		reqBody.Reasoning = &reasoningCfg{Effort: "none", Exclude: true}
+		if reasoningEffort == "" {
+			reasoningEffort = "none"
+		}
+		reqBody.Reasoning = &reasoningCfg{Effort: reasoningEffort, Exclude: true}
 	}
 
 	payload, err := json.Marshal(reqBody)

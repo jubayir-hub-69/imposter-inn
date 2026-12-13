@@ -17,14 +17,115 @@ import (
 	"imposter-inn/internal/config"
 	"imposter-inn/internal/content"
 	"imposter-inn/internal/engine"
+	"imposter-inn/internal/llm"
 	"imposter-inn/internal/store"
 )
 
+type stubAgentProvider struct{}
+
+func (stubAgentProvider) Ask(_ context.Context, view engine.SeatView, _ string) (engine.AskMove, error) {
+	target := (view.SeatIdx + 1) % 4
+	return engine.AskMove{
+		Thought: "Probing seat.",
+		Target:  target,
+		Text:    fmt.Sprintf("Round %d question for seat %d?", view.Round, target),
+	}, nil
+}
+
+func (stubAgentProvider) Answer(_ context.Context, view engine.SeatView, _ string) (engine.TextMove, error) {
+	return engine.TextMove{
+		Thought: "Answering concisely.",
+		Text:    fmt.Sprintf("Round %d answer from seat %d.", view.Round, view.SeatIdx),
+	}, nil
+}
+
+func (stubAgentProvider) Discuss(_ context.Context, view engine.SeatView, _ string) (engine.TextMove, error) {
+	return engine.TextMove{
+		Thought: "Evaluating table clues.",
+		Text:    fmt.Sprintf("Discussion round %d from seat %d.", view.Round, view.SeatIdx),
+	}, nil
+}
+
+func (stubAgentProvider) Poll(_ context.Context, view engine.SeatView, _ string) (engine.PollMove, error) {
+	return engine.PollMove{
+		Thought:    "Updating suspicion.",
+		Suspect:    (view.SeatIdx + 1) % 4,
+		Confidence: 3,
+	}, nil
+}
+
+func (stubAgentProvider) Vote(_ context.Context, view engine.SeatView, _ string) (engine.VoteMove, error) {
+	return engine.VoteMove{
+		Thought: "Casting final vote.",
+		Suspect: (view.SeatIdx + 1) % 4,
+	}, nil
+}
+
+type stubLLMControl struct {
+	mu       sync.RWMutex
+	provider string
+	ready    map[string]bool
+}
+
+func newStubLLMControl(provider string, groqReady, openRouterReady bool) *stubLLMControl {
+	return &stubLLMControl{
+		provider: provider,
+		ready: map[string]bool{
+			"groq":       groqReady,
+			"openrouter": openRouterReady,
+		},
+	}
+}
+
+func (c *stubLLMControl) HouseProvider() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.provider
+}
+
+func (c *stubLLMControl) SetHouseProvider(provider string) error {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	if p != "groq" && p != "openrouter" {
+		return fmt.Errorf("house provider must be 'groq' or 'openrouter'")
+	}
+	c.mu.Lock()
+	c.provider = p
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *stubLLMControl) HouseProviderReady(provider string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.ready[strings.ToLower(strings.TrimSpace(provider))]
+}
+
+func (c *stubLLMControl) IsConfigured() bool {
+	return c.HouseProviderReady(c.HouseProvider())
+}
+
+func (c *stubLLMControl) TestConnection(_ context.Context, providerID, _, modelID string) llm.TestResult {
+	return llm.TestResult{OK: true, Provider: providerID, ModelID: modelID, Message: "stub ok"}
+}
+
 type fakeChain struct {
-	mu      sync.Mutex
-	nextID  int
-	delay   time.Duration
-	evalMap map[string]string
+	mu       sync.Mutex
+	nextID   int
+	delay    time.Duration
+	evalMap  map[string]string
+	notReady bool
+}
+
+func (f *fakeChain) Ready() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.notReady
+}
+
+func (f *fakeChain) setReady(ready bool) {
+	f.mu.Lock()
+	f.notReady = !ready
+	f.mu.Unlock()
 }
 
 func (f *fakeChain) AddressForRole(role string) (string, error) {
@@ -121,7 +222,7 @@ func newTestServer(t *testing.T, delay time.Duration) (*Server, *store.Store, *c
 	t.Cleanup(func() { _ = st.Close() })
 
 	fc := &fakeChain{delay: delay}
-	prov := engine.NewScriptedProvider()
+	prov := stubAgentProvider{}
 	cfg := &config.Config{
 		Port:                     8080,
 		PublicBaseURL:            "https://imposterinn.example",
@@ -144,13 +245,12 @@ func newTestServer(t *testing.T, delay time.Duration) (*Server, *store.Store, *c
 
 	eng := engine.New(bundle, fc, st, prov, cfg.MaxLLMCallsPerMatch, 2*time.Minute, nil)
 	srv := NewServer(ServerOptions{
-		Config:       cfg,
-		Bundle:       bundle,
-		Store:        st,
-		Engine:       eng,
-		ChainQuery:   fc,
-		LLMReady:     true,
-		ScriptedMode: false,
+		Config:     cfg,
+		Bundle:     bundle,
+		Store:      st,
+		Engine:     eng,
+		ChainQuery: fc,
+		LLMReady:   true,
 	})
 	return srv, st, bundle
 }
@@ -540,6 +640,453 @@ func TestHouseSwitchBYOKLeaderboardAndAntiHijacking(t *testing.T) {
 	}
 	if !foundBYOK {
 		t.Fatalf("expected 'Claude Opus (BYOK)' ranked on BestLiar board, got %+v", board.BestLiar)
+	}
+}
+
+func TestLiveReadinessConfigAndHouseVsBYOKEnforcement(t *testing.T) {
+	bundle, err := content.Load()
+	if err != nil {
+		t.Fatalf("load content: %v", err)
+	}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer st.Close()
+
+	fc := &fakeChain{}
+	llmCtrl := newStubLLMControl("groq", false, true)
+	cfg := &config.Config{
+		Port:                     8080,
+		PublicBaseURL:            "http://127.0.0.1:8080",
+		AllowedOrigin:            "http://127.0.0.1:8080",
+		SessionSecret:            "test-session-secret-live-readiness-0000000000000000000000000000",
+		AdminToken:               "admin-live-check-token",
+		GnoChainID:               "onyx-1",
+		GnoRealmPath:             "gno.land/r/g1test/imposterinn",
+		GnoGnowebURL:             "https://onyx.testnets.gno.land",
+		GnoExplorerURL:           "https://gnoscan.io",
+		HouseProvider:            "groq",
+		MaxConcurrentMatches:     3,
+		MaxMatchesPerVisitorHour: 10,
+		MaxMatchesPerDayGlobal:   20,
+		MaxLLMCallsPerMatch:      110,
+		MatchWallClockLimitSec:   120,
+		DailyBudgetUSD:           2.00,
+		TotalBudgetUSD:           8.00,
+	}
+
+	eng := engine.New(bundle, fc, st, stubAgentProvider{}, cfg.MaxLLMCallsPerMatch, 2*time.Minute, nil)
+	srv := NewServer(ServerOptions{
+		Config:     cfg,
+		Bundle:     bundle,
+		Store:      st,
+		Engine:     eng,
+		ChainQuery: fc,
+		LLMControl: llmCtrl,
+		LLMReady:   false,
+	})
+
+	// 1. Verify /api/config exposes honest live readiness and zero scripted/mock/demo keys.
+	cfgReq := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	cfgReq.RemoteAddr = "127.0.0.1:51001"
+	cfgRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(cfgRec, cfgReq)
+	if cfgRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/config, got %d", cfgRec.Code)
+	}
+	var cfgMap map[string]any
+	if err := json.Unmarshal(cfgRec.Body.Bytes(), &cfgMap); err != nil {
+		t.Fatalf("decode /api/config: %v", err)
+	}
+	for _, forbidden := range []string{"scriptedMode", "scripted", "mock", "demo"} {
+		if _, exists := cfgMap[forbidden]; exists {
+			t.Fatalf("/api/config must not expose %q field", forbidden)
+		}
+	}
+	if cfgMap["live"] != true || cfgMap["chainReady"] != true || cfgMap["houseProvider"] != "groq" || cfgMap["houseKeyConfigured"] != false || cfgMap["llmReady"] != false {
+		t.Fatalf("unexpected /api/config readiness fields: %+v", cfgMap)
+	}
+
+	// Verify /api/health also omits scriptedMode and reports live readiness.
+	hReq := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	hRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(hRec, hReq)
+	var hMap map[string]any
+	_ = json.Unmarshal(hRec.Body.Bytes(), &hMap)
+	if _, exists := hMap["scriptedMode"]; exists {
+		t.Fatalf("/api/health must not expose scriptedMode")
+	}
+	if hMap["live"] != true || hMap["chainReady"] != true || hMap["houseKeyConfigured"] != false {
+		t.Fatalf("unexpected /api/health readiness fields: %+v", hMap)
+	}
+
+	// 2. House seat requested while GROQ_API_KEY is missing -> 503 with clear error & code.
+	groqModels := bundle.HouseModelsForProvider("groq")
+	housePayload, _ := json.Marshal(map[string]any{
+		"mode": "knowing",
+		"seats": []map[string]any{
+			{"source": "house", "agentId": groqModels[0].ID},
+			{"source": "house", "agentId": groqModels[1].ID},
+			{"source": "house", "agentId": groqModels[2].ID},
+			{"source": "house", "agentId": groqModels[3].ID},
+		},
+	})
+	mReq := httptest.NewRequest(http.MethodPost, "/api/matches", bytes.NewReader(housePayload))
+	mReq.RemoteAddr = "127.0.0.1:51002"
+	mRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(mRec, mReq)
+	if mRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when house key missing, got %d: %s", mRec.Code, mRec.Body.String())
+	}
+	var errResp map[string]any
+	_ = json.Unmarshal(mRec.Body.Bytes(), &errResp)
+	if errResp["code"] != "house_key_missing" || errResp["houseProvider"] != "groq" {
+		t.Fatalf("unexpected 503 payload: %+v", errResp)
+	}
+	if msg, _ := errResp["error"].(string); !strings.Contains(msg, "GROQ_API_KEY") {
+		t.Fatalf("expected clear GROQ_API_KEY guidance in error, got %q", msg)
+	}
+
+	// 3. Mixed 3 BYOK + 1 House seat while GROQ_API_KEY is missing -> still 503, and never leaks BYOK key.
+	const secretKey = "byok-live-secret-never-echo-12345"
+	mixedPayload, _ := json.Marshal(map[string]any{
+		"mode": "knowing",
+		"seats": []map[string]any{
+			{"source": "byok", "provider": "claude", "modelId": "claude-haiku-5-5", "apiKey": secretKey},
+			{"source": "byok", "provider": "grok", "modelId": "grok-4.3", "apiKey": secretKey},
+			{"source": "byok", "provider": "openai", "modelId": "gpt-6-luna", "apiKey": secretKey},
+			{"source": "house", "agentId": groqModels[0].ID},
+		},
+	})
+	mixReq := httptest.NewRequest(http.MethodPost, "/api/matches", bytes.NewReader(mixedPayload))
+	mixReq.RemoteAddr = "127.0.0.1:51003"
+	mixRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(mixRec, mixReq)
+	if mixRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 for mixed house+byok when house key missing, got %d", mixRec.Code)
+	}
+	if strings.Contains(mixRec.Body.String(), secretKey) {
+		t.Fatalf("503 response leaked BYOK key")
+	}
+
+	// 4. All 4 seats BYOK when active house key is missing -> 201 Created!
+	byok4Payload, _ := json.Marshal(map[string]any{
+		"mode": "chaos",
+		"seats": []map[string]any{
+			{"source": "byok", "provider": "claude", "modelId": "claude-haiku-5-5", "apiKey": secretKey},
+			{"source": "byok", "provider": "grok", "modelId": "grok-4.3", "apiKey": secretKey},
+			{"source": "byok", "provider": "openai", "modelId": "gpt-6-luna", "apiKey": secretKey},
+			{"source": "byok", "provider": "deepseek", "modelId": "deepseek-chat", "apiKey": secretKey},
+		},
+	})
+	byokReq := httptest.NewRequest(http.MethodPost, "/api/matches", bytes.NewReader(byok4Payload))
+	byokReq.RemoteAddr = "127.0.0.1:51004"
+	byokRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(byokRec, byokReq)
+	if byokRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for 4-seat BYOK match without house key, got %d: %s", byokRec.Code, byokRec.Body.String())
+	}
+
+	// 5. Switch House Provider to OpenRouter (which IS configured in llmCtrl) -> /api/settings/house-provider returns houseKeyConfigured=true, and House match succeeds (201).
+	swReq := httptest.NewRequest(http.MethodPost, "/api/settings/house-provider", strings.NewReader(`{"provider":"openrouter"}`))
+	swReq.RemoteAddr = "127.0.0.1:51005"
+	swRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(swRec, swReq)
+	if swRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 switching to openrouter, got %d: %s", swRec.Code, swRec.Body.String())
+	}
+	var swResp map[string]any
+	_ = json.Unmarshal(swRec.Body.Bytes(), &swResp)
+	if swResp["houseProvider"] != "openrouter" || swResp["houseKeyConfigured"] != true || swResp["llmReady"] != true {
+		t.Fatalf("unexpected house switch response: %+v", swResp)
+	}
+
+	orModels := bundle.HouseModelsForProvider("openrouter")
+	orPayload, _ := json.Marshal(map[string]any{
+		"mode": "knowing",
+		"seats": []map[string]any{
+			{"source": "house", "agentId": orModels[0].ID},
+			{"source": "house", "agentId": orModels[1].ID},
+			{"source": "house", "agentId": orModels[2].ID},
+			{"source": "house", "agentId": orModels[3].ID},
+		},
+	})
+	orReq := httptest.NewRequest(http.MethodPost, "/api/matches", bytes.NewReader(orPayload))
+	orReq.RemoteAddr = "127.0.0.1:51006"
+	orRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(orRec, orReq)
+	if orRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for openrouter house match once configured, got %d: %s", orRec.Code, orRec.Body.String())
+	}
+
+	// Wait briefly for both background matches to settle cleanly before closing SQLite.
+	deadline := time.Now().Add(3 * time.Second)
+	for srv.hub.activeCount() > 0 && time.Now().Before(deadline) {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if srv.hub.activeCount() != 0 {
+		t.Fatalf("expected background matches to settle, still active: %d", srv.hub.activeCount())
+	}
+}
+
+func TestChainUnavailableReportsFalseAndReturns503(t *testing.T) {
+	bundle, err := content.Load()
+	if err != nil {
+		t.Fatalf("load content: %v", err)
+	}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer st.Close()
+
+	fc := &fakeChain{notReady: true}
+	llmCtrl := newStubLLMControl("groq", true, true)
+	cfg := &config.Config{
+		Port:                     8080,
+		PublicBaseURL:            "http://127.0.0.1:8080",
+		AllowedOrigin:            "http://127.0.0.1:8080",
+		SessionSecret:            "test-session-secret-chain-ready-000000000000000000000000000000",
+		AdminToken:               "admin-chain-check-token",
+		GnoChainID:               "onyx-1",
+		GnoRealmPath:             "gno.land/r/g1test/imposterinn",
+		GnoGnowebURL:             "https://onyx.testnets.gno.land",
+		GnoExplorerURL:           "https://gnoscan.io",
+		HouseProvider:            "groq",
+		MaxConcurrentMatches:     3,
+		MaxMatchesPerVisitorHour: 10,
+		MaxMatchesPerDayGlobal:   20,
+		MaxLLMCallsPerMatch:      110,
+		MatchWallClockLimitSec:   120,
+		DailyBudgetUSD:           2.00,
+		TotalBudgetUSD:           8.00,
+	}
+
+	eng := engine.New(bundle, fc, st, stubAgentProvider{}, cfg.MaxLLMCallsPerMatch, 2*time.Minute, nil)
+	srv := NewServer(ServerOptions{
+		Config:     cfg,
+		Bundle:     bundle,
+		Store:      st,
+		Engine:     eng,
+		ChainQuery: fc,
+		LLMControl: llmCtrl,
+		LLMReady:   true,
+	})
+
+	// 1. /api/config, /api/health, and /admin/status must report chainReady: false.
+	for _, ep := range []struct {
+		path  string
+		admin bool
+	}{
+		{path: "/api/config"},
+		{path: "/api/health"},
+		{path: "/admin/status", admin: true},
+	} {
+		req := httptest.NewRequest(http.MethodGet, ep.path, nil)
+		req.RemoteAddr = "127.0.0.1:52001"
+		if ep.admin {
+			req.Header.Set("X-Admin-Token", cfg.AdminToken)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s expected 200, got %d", ep.path, rec.Code)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s decode: %v", ep.path, err)
+		}
+		if body["chainReady"] != false {
+			t.Fatalf("%s expected chainReady=false, got %+v", ep.path, body["chainReady"])
+		}
+	}
+
+	// 2. POST /api/matches with 4 BYOK seats must return 503 chain_unavailable and not echo API key.
+	const secretKey = "byok-chain-down-secret-never-echo-42"
+	byokPayload, _ := json.Marshal(map[string]any{
+		"mode": "knowing",
+		"seats": []map[string]any{
+			{"source": "byok", "provider": "claude", "modelId": "claude-haiku-5-5", "apiKey": secretKey},
+			{"source": "byok", "provider": "grok", "modelId": "grok-4.3", "apiKey": secretKey},
+			{"source": "byok", "provider": "openai", "modelId": "gpt-6-luna", "apiKey": secretKey},
+			{"source": "byok", "provider": "deepseek", "modelId": "deepseek-chat", "apiKey": secretKey},
+		},
+	})
+	mReq := httptest.NewRequest(http.MethodPost, "/api/matches", bytes.NewReader(byokPayload))
+	mReq.RemoteAddr = "127.0.0.1:52002"
+	mRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(mRec, mReq)
+	if mRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 chain_unavailable on /api/matches, got %d: %s", mRec.Code, mRec.Body.String())
+	}
+	if strings.Contains(mRec.Body.String(), secretKey) {
+		t.Fatalf("503 chain_unavailable leaked BYOK key")
+	}
+	var mErr map[string]any
+	_ = json.Unmarshal(mRec.Body.Bytes(), &mErr)
+	if mErr["code"] != "chain_unavailable" || mErr["chainId"] != "onyx-1" {
+		t.Fatalf("unexpected 503 chain_unavailable payload: %+v", mErr)
+	}
+	if msg, _ := mErr["error"].(string); !strings.Contains(msg, "Gno.land (onyx-1) RPC is currently unreachable") {
+		t.Fatalf("unexpected 503 chain_unavailable message: %q", msg)
+	}
+
+	// 3. POST /admin/seed-match must also return 503 chain_unavailable.
+	seedPayload, _ := json.Marshal(map[string]any{
+		"mode":         "knowing",
+		"seatAgentIds": []string{bundle.Roster[0].ID, bundle.Roster[1].ID, bundle.Roster[2].ID, bundle.Roster[3].ID},
+	})
+	sReq := httptest.NewRequest(http.MethodPost, "/admin/seed-match", bytes.NewReader(seedPayload))
+	sReq.RemoteAddr = "127.0.0.1:52003"
+	sReq.Header.Set("X-Admin-Token", cfg.AdminToken)
+	sRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(sRec, sReq)
+	if sRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 chain_unavailable on /admin/seed-match, got %d: %s", sRec.Code, sRec.Body.String())
+	}
+	var sErr map[string]any
+	_ = json.Unmarshal(sRec.Body.Bytes(), &sErr)
+	if sErr["code"] != "chain_unavailable" || sErr["chainId"] != "onyx-1" {
+		t.Fatalf("unexpected /admin/seed-match 503 payload: %+v", sErr)
+	}
+
+	// 4. Once live chain reconnects, /api/config flips to chainReady=true immediately.
+	fc.setReady(true)
+	cfgReq := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	cfgReq.RemoteAddr = "127.0.0.1:52004"
+	cfgRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(cfgRec, cfgReq)
+	var cfgBody map[string]any
+	_ = json.Unmarshal(cfgRec.Body.Bytes(), &cfgBody)
+	if cfgBody["chainReady"] != true {
+		t.Fatalf("expected chainReady=true after reconnect, got %+v", cfgBody["chainReady"])
+	}
+}
+
+func TestRateBucketPrunesAndCapsMemory(t *testing.T) {
+	b := &byokRateBucket{maxEntries: 5}
+	for i := 0; i < 20; i++ {
+		key := fmt.Sprintf("ip-%d", i)
+		if !b.allow(key, 2, time.Hour) {
+			t.Fatalf("expected first hit for %s to be allowed", key)
+		}
+	}
+	b.mu.Lock()
+	size := len(b.hits)
+	b.mu.Unlock()
+	if size > 5 {
+		t.Fatalf("rate bucket exceeded cap: got %d, want <= 5", size)
+	}
+
+	// Expired entries must be pruned cleanly on sweep.
+	b2 := &byokRateBucket{maxEntries: 100}
+	b2.allow("old-ip", 2, 10*time.Millisecond)
+	time.Sleep(25 * time.Millisecond)
+	b2.mu.Lock()
+	b2.lastSweep = time.Now().Add(-10 * time.Minute)
+	b2.mu.Unlock()
+	b2.allow("fresh-ip", 2, 10*time.Millisecond)
+	b2.mu.Lock()
+	_, oldStillPresent := b2.hits["old-ip"]
+	b2.mu.Unlock()
+	if oldStillPresent {
+		t.Fatalf("expected expired key old-ip to be pruned on sweep")
+	}
+}
+
+func TestTrustedProxyIPAndLoopbackHardening(t *testing.T) {
+	// 1. Behind local Caddy/Nginx (RemoteAddr=127.0.0.1), attacker prepending spoofed XFF cannot spoof client IP.
+	proxied := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	proxied.RemoteAddr = "127.0.0.1:45000"
+	proxied.Header.Set("X-Forwarded-For", "9.9.9.9, 203.0.113.5")
+	if got := clientIP(proxied); got != "203.0.113.5" {
+		t.Fatalf("expected rightmost trusted proxy IP 203.0.113.5, got %q", got)
+	}
+	if isDirectLoopback(proxied) {
+		t.Fatalf("proxied external visitor must NOT be treated as direct loopback")
+	}
+
+	// 2. Direct non-loopback caller cannot spoof XFF.
+	directExt := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	directExt.RemoteAddr = "198.51.100.22:55555"
+	directExt.Header.Set("X-Forwarded-For", "127.0.0.1")
+	if got := clientIP(directExt); got != "198.51.100.22" {
+		t.Fatalf("non-loopback RemoteAddr must ignore XFF, got %q", got)
+	}
+	if isDirectLoopback(directExt) {
+		t.Fatalf("external RemoteAddr must NOT be treated as direct loopback")
+	}
+
+	// 3. Direct local caller (no forwarding headers) IS direct loopback.
+	localReq := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	localReq.RemoteAddr = "127.0.0.1:45001"
+	if !isDirectLoopback(localReq) {
+		t.Fatalf("direct localhost request should be treated as direct loopback")
+	}
+
+	// 4. Proxied public visitor cannot switch House Provider without ADMIN_TOKEN or read /admin/status.
+	srv, _, _ := newTestServer(t, 0)
+	swReq := httptest.NewRequest(http.MethodPost, "/api/settings/house-provider", strings.NewReader(`{"provider":"openrouter"}`))
+	swReq.RemoteAddr = "127.0.0.1:45002"
+	swReq.Header.Set("X-Forwarded-For", "203.0.113.77")
+	swRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(swRec, swReq)
+	if swRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for proxied external house switch without admin token, got %d", swRec.Code)
+	}
+
+	admReq := httptest.NewRequest(http.MethodGet, "/admin/status", nil)
+	admReq.RemoteAddr = "127.0.0.1:45003"
+	admReq.Header.Set("X-Forwarded-For", "203.0.113.77")
+	admReq.Header.Set("X-Admin-Token", "super-admin-token-xyz")
+	admRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(admRec, admReq)
+	if admRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for proxied external /admin/status, got %d", admRec.Code)
+	}
+}
+
+func TestAtomicConcurrencyCapAndEmptyReplaysArray(t *testing.T) {
+	hub := newMatchHub()
+	const maxCap = 2
+	const goroutines = 12
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	registered := 0
+	for i := 0; i < goroutines; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, cancel := context.WithCancel(context.Background())
+			m := hub.tryRegister(maxCap, fmt.Sprintf("m-%d", i), "knowing", false, "v", cancel)
+			if m != nil {
+				mu.Lock()
+				registered++
+				mu.Unlock()
+			} else {
+				cancel()
+			}
+		}()
+	}
+	wg.Wait()
+	if registered != maxCap {
+		t.Fatalf("expected strictly %d atomic registrations, got %d", maxCap, registered)
+	}
+	hub.cancelAll()
+
+	// Empty replays endpoint must serialize JSON array [] rather than null.
+	srv, _, _ := newTestServer(t, 0)
+	defer srv.Shutdown()
+	req := httptest.NewRequest(http.MethodGet, "/api/replays", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/replays, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"replays":[]`) {
+		t.Fatalf("expected empty JSON array for /api/replays, got %s", rec.Body.String())
 	}
 }
 
