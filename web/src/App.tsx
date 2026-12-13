@@ -22,6 +22,7 @@ import {
   fetchApiReplays,
   fetchApiRoster,
   fetchAppConfig,
+  isFinishedReplayStatus,
   type ApiLeaderboardData,
   type ApiReplaySummary,
   type PublicAppConfig,
@@ -33,6 +34,7 @@ import type {
   HouseProviderId,
   MatchEvent,
   MatchMode,
+  MatchStatus,
   PersonalityMeta,
   ScreenName,
   SeatSelection,
@@ -66,6 +68,12 @@ export function App() {
   );
   const [mode, setMode] = useState<MatchMode>('knowing');
   const [detective, setDetective] = useState<boolean>(false);
+  const [activeMatchMode, setActiveMatchMode] = useState<MatchMode>('knowing');
+  const [activeMatchDetective, setActiveMatchDetective] = useState<boolean>(false);
+  const [activeReplayStatus, setActiveReplayStatus] = useState<MatchStatus | undefined>(undefined);
+  const [activeReplayAbortReason, setActiveReplayAbortReason] = useState<string | undefined>(
+    undefined,
+  );
   const [activeMatchTitle, setActiveMatchTitle] = useState<string>('');
   const [activeEvents, setActiveEvents] = useState<MatchEvent[]>([]);
   const [activeLiveMatchId, setActiveLiveMatchId] = useState<string | undefined>(undefined);
@@ -123,9 +131,12 @@ export function App() {
         setNarratorCatalog(cfg.narrator);
       }
       if (cfg.killSwitch) {
+        const firstFinished = (reps ?? []).find((r) => isFinishedReplayStatus(r.status));
         setDealBlocked({
-          reason: 'Live deals are currently paused. Check back shortly or watch a live replay.',
-          replaySuggestion: reps && reps.length > 0 ? reps[0].matchId : '',
+          reason: firstFinished
+            ? 'Live deals are currently paused. Check back shortly or watch a replay.'
+            : 'Live deals are currently paused. Please check back shortly.',
+          replaySuggestion: firstFinished ? firstFinished.matchId : '',
         });
       }
     }
@@ -138,6 +149,12 @@ export function App() {
     if (reps) setApiReplays(reps);
     setLoadingInitial(false);
   }, [applyHouseCatalog]);
+
+  const refreshBoardAndReplays = useCallback(async () => {
+    const [board, reps] = await Promise.all([fetchApiLeaderboard(), fetchApiReplays(20)]);
+    if (board) setApiLeaderboard(board);
+    if (reps) setApiReplays(reps);
+  }, []);
 
   useEffect(() => {
     void refreshLiveData();
@@ -172,10 +189,16 @@ export function App() {
     document.title = names[screen];
   }, [screen, activeMatchTitle]);
 
-  const navigateTo = useCallback((next: ScreenName) => {
-    setReplayError(null);
-    setScreen(next);
-  }, []);
+  const navigateTo = useCallback(
+    (next: ScreenName) => {
+      setReplayError(null);
+      setScreen(next);
+      if (next === 'home' || next === 'leaderboard' || next === 'replays') {
+        void refreshBoardAndReplays();
+      }
+    },
+    [refreshBoardAndReplays],
+  );
 
   const handleUpdateSeat = useCallback((seatIdx: number, next: SeatSelection) => {
     setDealBlocked(null);
@@ -268,6 +291,10 @@ export function App() {
     setIsDealing(false);
 
     if (res.ok) {
+      setActiveMatchMode(mode);
+      setActiveMatchDetective(detective);
+      setActiveReplayStatus(undefined);
+      setActiveReplayAbortReason(undefined);
       setActiveLiveMatchId(res.matchId);
       setActiveMatchTitle(
         mode === 'chaos' ? 'Chaos Table (Live on Gno.land)' : 'Liar Knows Table (Live on Gno.land)',
@@ -283,6 +310,8 @@ export function App() {
         reason: res.reason,
         replaySuggestion: res.replaySuggestion,
       });
+      setActiveLiveMatchId(undefined);
+      setScreen('home');
       return;
     }
 
@@ -290,6 +319,8 @@ export function App() {
       reason: res.error,
       replaySuggestion: '',
     });
+    setActiveLiveMatchId(undefined);
+    setScreen('home');
   }, [appConfig, mode, seats, detective]);
 
   const handleWatchApiReplay = useCallback(
@@ -298,16 +329,29 @@ export function App() {
       tavernAudio.playBell();
       setReplayError(null);
       const detail = await fetchApiReplayDetail(matchId);
-      if (!detail || !detail.events || detail.events.length === 0) {
+      if (!detail || !detail.match) {
         setReplayError('Could not load recorded events for that match. Refresh and try again.');
         return;
       }
-      if (detectiveOverride !== undefined) {
-        setDetective(detectiveOverride);
+      const events = Array.isArray(detail.events) ? detail.events : [];
+      const isAborted = detail.match.status === 'aborted';
+      if (events.length === 0 && !isAborted) {
+        setReplayError('Could not load recorded events for that match. Refresh and try again.');
+        return;
       }
+      setActiveMatchMode(detail.match.mode);
+      setActiveMatchDetective(isAborted ? false : (detectiveOverride ?? false));
+      setActiveReplayStatus(detail.match.status);
+      setActiveReplayAbortReason(detail.match.abortReason);
       setActiveLiveMatchId(undefined);
-      setActiveMatchTitle(`On-Chain Table #${detail.match.tableId} Replay`);
-      setActiveEvents(detail.events);
+      setActiveMatchTitle(
+        isAborted
+          ? detail.match.tableId > 0
+            ? `Table #${detail.match.tableId} (Aborted)`
+            : 'Aborted Match Archive'
+          : `On-Chain Table #${detail.match.tableId} Replay`,
+      );
+      setActiveEvents(events);
       setMatchNonce((n) => n + 1);
       setScreen('match');
     },
@@ -412,18 +456,31 @@ export function App() {
             title={activeMatchTitle}
             allEvents={activeEvents}
             liveMatchId={activeLiveMatchId}
+            modeInitial={activeMatchMode}
+            replayStatus={activeReplayStatus}
+            replayAbortReason={activeReplayAbortReason}
             narratorCatalog={narratorCatalog}
             realmUrl={appConfig?.realmUrl || REALM_URL}
             explorerBaseUrl={appConfig?.explorerUrl || EXPLORER_BASE_URL}
             chainId={appConfig?.chainId || ONYX_CHAIN_ID}
-            detectiveInitial={detective}
+            detectiveInitial={activeMatchDetective}
             onBackHome={() => {
               setActiveLiveMatchId(undefined);
               setScreen('home');
-              void refreshLiveData();
+              void refreshBoardAndReplays();
             }}
             onRematch={() => void handleDeal()}
-            onMatchSettled={() => void refreshLiveData()}
+            onMatchSettled={() => {
+              // Give the server a brief moment to invalidate leaderboard cache and commit SQLite settlement.
+              window.setTimeout(() => {
+                void refreshBoardAndReplays();
+              }, 600);
+            }}
+            onMatchAborted={() => {
+              window.setTimeout(() => {
+                void refreshBoardAndReplays();
+              }, 400);
+            }}
           />
         )}
 

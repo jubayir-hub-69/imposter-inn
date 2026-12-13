@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -344,6 +346,7 @@ type chatRequest struct {
 	MaxCompletionTokens int             `json:"max_completion_tokens,omitempty"`
 	ResponseFormat      *responseFormat `json:"response_format,omitempty"`
 	Reasoning           *reasoningCfg   `json:"reasoning,omitempty"`
+	ReasoningEffort     string          `json:"reasoning_effort,omitempty"`
 }
 
 type chatResponse struct {
@@ -511,32 +514,128 @@ func (c *Client) invokeProvider(
 	if callTimeout <= 0 {
 		callTimeout = 25 * time.Second
 	}
-	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+	// Allow headroom for at most 1 short capped HTTP 429 Retry-After wait (<= 8s).
+	totalTimeout := callTimeout + 10*time.Second
+	callCtx, cancel := context.WithTimeout(ctx, totalTimeout)
 	defer cancel()
 
 	var text string
 	var usage usageStats
 	var err error
 
-	if protocol == "anthropic" {
-		text, usage, err = c.callAnthropic(callCtx, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, maxTok, temp)
-	} else {
-		useMaxComp := false
-		effort := "none"
-		curMaxTok := maxTok
-		text, usage, err = c.callOpenAICompat(callCtx, providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, curMaxTok, temp, useMaxComp, effort)
-		// Some OpenRouter reasoning endpoints reject reasoning.effort="none" with HTTP 400; retry with effort="low" and maxTok >= 220.
-		if providerID == "openrouter" && isMandatoryReasoningErr(err) {
-			effort = "low"
-			if curMaxTok < 220 {
-				curMaxTok = 220
-			}
-			text, usage, err = c.callOpenAICompat(callCtx, providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, curMaxTok, temp, useMaxComp, effort)
+	runOnce := func() (string, usageStats, error) {
+		attemptCtx, attemptCancel := context.WithTimeout(callCtx, callTimeout)
+		defer attemptCancel()
+		if protocol == "anthropic" {
+			return c.callAnthropic(attemptCtx, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, maxTok, temp)
 		}
+		useMaxComp := false
+		useRespFmt := true
+		effort := "none"
+		groqEffort := ""
+		curMaxTok := maxTok
+
+		// On Groq:
+		// - openai/gpt-oss-* has 8000 TPM and spends tokens on internal reasoning, so set
+		//   reasoning_effort="low" and ensure max_tokens >= 600.
+		// - qwen/* has a tight 1000 OTPM free-tier limit (Groq counts requested max_tokens against
+		//   OTPM), so keep max_tokens at normal ~220 and request reasoning_effort="none".
+		if providerID == "groq" {
+			if isGroqGPTOSSModel(modelSlug) {
+				groqEffort = "low"
+				if curMaxTok < 600 {
+					curMaxTok = 600
+				}
+			} else if isGroqQwenModel(modelSlug) {
+				groqEffort = "none"
+			}
+		}
+
+		t, u, e := c.callOpenAICompat(attemptCtx, providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, curMaxTok, temp, useMaxComp, useRespFmt, effort, groqEffort)
+
+		// Some OpenRouter reasoning endpoints reject reasoning.effort="none" with HTTP 400; retry with effort="low" and adequate token budget.
+		if providerID == "openrouter" && isMandatoryReasoningErr(e) {
+			effort = "low"
+			if curMaxTok < 600 {
+				curMaxTok = 600
+			}
+			t, u, e = c.callOpenAICompat(attemptCtx, providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, curMaxTok, temp, useMaxComp, useRespFmt, effort, groqEffort)
+		}
+
+		// Some Groq models reject specific reasoning_effort values; retry cleanly without reasoning_effort.
+		if providerID == "groq" && groqEffort != "" && isUnsupportedReasoningEffortErr(e) {
+			groqEffort = ""
+			t, u, e = c.callOpenAICompat(attemptCtx, providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, curMaxTok, temp, useMaxComp, useRespFmt, effort, groqEffort)
+		}
+
 		// Some newer OpenAI / reasoning models require max_completion_tokens instead of max_tokens.
-		if err != nil && strings.Contains(strings.ToLower(err.Error()), "max_completion_tokens") {
+		if e != nil && strings.Contains(strings.ToLower(e.Error()), "max_completion_tokens") {
 			useMaxComp = true
-			text, usage, err = c.callOpenAICompat(callCtx, providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, curMaxTok, temp, useMaxComp, effort)
+			t, u, e = c.callOpenAICompat(attemptCtx, providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, curMaxTok, temp, useMaxComp, useRespFmt, effort, groqEffort)
+		}
+
+		// If strict response_format=json_object causes HTTP 400 json_validate_failed/response_format
+		// or empty content (common on ALLaM / Groq reasoning models), retry once without response_format
+		// and rely on extractJSONObject. Never bump max_tokens on Groq non-gpt-oss models (tight OTPM/TPM).
+		if useRespFmt && ((e != nil && isJSONFormatErr(e)) || (e == nil && strings.TrimSpace(t) == "")) {
+			useRespFmt = false
+			if (providerID != "groq" || isGroqGPTOSSModel(modelSlug)) && curMaxTok < 600 {
+				curMaxTok = 600
+			}
+			t, u, e = c.callOpenAICompat(attemptCtx, providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, curMaxTok, temp, useMaxComp, useRespFmt, effort, groqEffort)
+		}
+		return t, u, e
+	}
+
+	// Honor short HTTP 429 Retry-After windows (at most 1 retry when retryAfter <= 6s; total wait <= 8s)
+	// so one rate-limited seat cannot burn minutes of match wall-clock time.
+	const (
+		maxRateLimitRetries   = 1
+		maxAcceptableRetryHdr = 6 * time.Second
+		maxTotalRateLimitWait = 8 * time.Second
+	)
+	var totalWaited time.Duration
+	for rlAttempt := 0; rlAttempt <= maxRateLimitRetries; rlAttempt++ {
+		text, usage, err = runOnce()
+		var rlErr *rateLimitError
+		if err == nil || !errors.As(err, &rlErr) || rlAttempt >= maxRateLimitRetries {
+			break
+		}
+		if rlErr.retryAfter > maxAcceptableRetryHdr {
+			c.logger.Warn("llm provider rate-limited with long Retry-After; skipping wait",
+				"provider", providerID,
+				"model", modelSlug,
+				"retry_after", rlErr.retryAfter.String(),
+			)
+			break
+		}
+		wait := rlErr.retryAfter
+		if wait <= 0 {
+			wait = 2 * time.Second
+		} else {
+			wait += 250 * time.Millisecond
+		}
+		remainingBudget := maxTotalRateLimitWait - totalWaited
+		if remainingBudget <= 0 {
+			break
+		}
+		if wait > remainingBudget {
+			wait = remainingBudget
+		}
+		totalWaited += wait
+		c.logger.Warn("llm provider rate-limited (HTTP 429); waiting before retry",
+			"provider", providerID,
+			"model", modelSlug,
+			"retry_in", wait.String(),
+			"attempt", rlAttempt+1,
+		)
+		timer := time.NewTimer(wait)
+		select {
+		case <-callCtx.Done():
+			timer.Stop()
+			err = callCtx.Err()
+			rlAttempt = maxRateLimitRetries
+		case <-timer.C:
 		}
 	}
 	if err != nil {
@@ -553,6 +652,53 @@ func (c *Client) invokeProvider(
 	return text, usage, nil
 }
 
+type rateLimitError struct {
+	msg        string
+	retryAfter time.Duration
+}
+
+func (e *rateLimitError) Error() string {
+	return e.msg
+}
+
+var tryAgainDurationRe = regexp.MustCompile(`(?i)try again in\s+(\d+(?:\.\d+)?)\s*(ms|s|m)\b`)
+
+func parseRetryAfter(headerVal, body string) time.Duration {
+	if hv := strings.TrimSpace(headerVal); hv != "" {
+		if secs, err := strconv.ParseFloat(hv, 64); err == nil && secs > 0 {
+			return time.Duration(secs * float64(time.Second))
+		}
+		if t, err := http.ParseTime(hv); err == nil {
+			if d := time.Until(t); d > 0 {
+				return d
+			}
+		}
+	}
+	if m := tryAgainDurationRe.FindStringSubmatch(body); len(m) == 3 {
+		if val, err := strconv.ParseFloat(m[1], 64); err == nil && val > 0 {
+			switch strings.ToLower(m[2]) {
+			case "ms":
+				return time.Duration(val * float64(time.Millisecond))
+			case "s":
+				return time.Duration(val * float64(time.Second))
+			case "m":
+				return time.Duration(val * float64(time.Minute))
+			}
+		}
+	}
+	return 0
+}
+
+func isGroqGPTOSSModel(slug string) bool {
+	s := strings.ToLower(strings.TrimSpace(slug))
+	return strings.HasPrefix(s, "openai/gpt-oss-") || strings.Contains(s, "gpt-oss")
+}
+
+func isGroqQwenModel(slug string) bool {
+	s := strings.ToLower(strings.TrimSpace(slug))
+	return strings.HasPrefix(s, "qwen/")
+}
+
 func isMandatoryReasoningErr(err error) bool {
 	if err == nil {
 		return false
@@ -563,13 +709,35 @@ func isMandatoryReasoningErr(err error) bool {
 		(strings.Contains(msg, "mandatory") || strings.Contains(msg, "cannot be disabled") || strings.Contains(msg, "required"))
 }
 
+func isUnsupportedReasoningEffortErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "http 400") && strings.Contains(msg, "reasoning_effort")
+}
+
+func isJSONFormatErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "http 400") &&
+		(strings.Contains(msg, "json_validate_failed") ||
+			strings.Contains(msg, "response_format") ||
+			strings.Contains(msg, "failed to generate json") ||
+			strings.Contains(msg, "json mode"))
+}
+
 func (c *Client) callOpenAICompat(
 	ctx context.Context,
 	providerID, baseURL, apiKey, modelSlug, systemPrompt, userPrompt string,
 	maxTok int,
 	temp float64,
 	useMaxCompletionTokens bool,
+	useResponseFormat bool,
 	reasoningEffort string,
+	groqReasoningEffort string,
 ) (string, usageStats, error) {
 	reqBody := chatRequest{
 		Model: modelSlug,
@@ -577,8 +745,10 @@ func (c *Client) callOpenAICompat(
 			{Role: "system", Content: systemPrompt},
 			{Role: "user", Content: userPrompt},
 		},
-		Temperature:    temp,
-		ResponseFormat: &responseFormat{Type: "json_object"},
+		Temperature: temp,
+	}
+	if useResponseFormat {
+		reqBody.ResponseFormat = &responseFormat{Type: "json_object"}
 	}
 	if useMaxCompletionTokens {
 		reqBody.MaxCompletionTokens = maxTok
@@ -591,6 +761,8 @@ func (c *Client) callOpenAICompat(
 			reasoningEffort = "none"
 		}
 		reqBody.Reasoning = &reasoningCfg{Effort: reasoningEffort, Exclude: true}
+	} else if providerID == "groq" && groqReasoningEffort != "" {
+		reqBody.ReasoningEffort = groqReasoningEffort
 	}
 
 	payload, err := json.Marshal(reqBody)
@@ -624,11 +796,19 @@ func (c *Client) callOpenAICompat(
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		snippet := c.redactWith(strings.TrimSpace(string(respBytes)), apiKey)
+		rawBody := strings.TrimSpace(string(respBytes))
+		snippet := c.redactWith(rawBody, apiKey)
 		if len(snippet) > 200 {
 			snippet = snippet[:200]
 		}
-		return "", usageStats{}, fmt.Errorf("llm HTTP %d (%s/%s): %s", resp.StatusCode, providerID, modelSlug, snippet)
+		errMsg := fmt.Sprintf("llm HTTP %d (%s/%s): %s", resp.StatusCode, providerID, modelSlug, snippet)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return "", usageStats{}, &rateLimitError{
+				msg:        errMsg,
+				retryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), rawBody),
+			}
+		}
+		return "", usageStats{}, fmt.Errorf("%s", errMsg)
 	}
 
 	var parsed chatResponse
@@ -760,9 +940,25 @@ func (c *Client) redactErr(err error, extraKey string) error {
 	return fmt.Errorf("%s", c.redactWith(err.Error(), extraKey))
 }
 
-// extractJSONObject cleanly extracts the outermost {...} JSON object, tolerating accidental markdown fences.
+// stripThinkTags removes optional <think>...</think> reasoning prefixes emitted by thinking models.
+func stripThinkTags(s string) string {
+	for {
+		lower := strings.ToLower(s)
+		start := strings.Index(lower, "<think>")
+		if start < 0 {
+			return s
+		}
+		endRel := strings.Index(lower[start:], "</think>")
+		if endRel < 0 {
+			return s[:start]
+		}
+		s = s[:start] + s[start+endRel+len("</think>"):]
+	}
+}
+
+// extractJSONObject cleanly extracts a valid JSON object, tolerating <think> blocks and markdown fences.
 func extractJSONObject(raw string) (string, error) {
-	s := strings.TrimSpace(raw)
+	s := strings.TrimSpace(stripThinkTags(raw))
 	s = strings.TrimPrefix(s, "```json")
 	s = strings.TrimPrefix(s, "```JSON")
 	s = strings.TrimPrefix(s, "```")
@@ -775,8 +971,18 @@ func extractJSONObject(raw string) (string, error) {
 		return "", fmt.Errorf("llm response did not contain a JSON object")
 	}
 	candidate := s[start : end+1]
-	if !json.Valid([]byte(candidate)) {
-		return "", fmt.Errorf("llm response JSON object is malformed")
+	if json.Valid([]byte(candidate)) {
+		return candidate, nil
 	}
-	return candidate, nil
+	// If leading/trailing braces outside JSON caused a mismatch, scan for the last valid JSON object.
+	for i := end; i >= 0; i-- {
+		if s[i] != '{' {
+			continue
+		}
+		sub := s[i : end+1]
+		if json.Valid([]byte(sub)) {
+			return sub, nil
+		}
+	}
+	return "", fmt.Errorf("llm response JSON object is malformed")
 }

@@ -2,7 +2,10 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -263,6 +266,299 @@ func TestEngineMixedHouseAndBYOKNoKeyLeakAndRandom8Personalities(t *testing.T) {
 	if same == 4 {
 		t.Fatalf("consecutive deals repeated identical 4-personality combination")
 	}
+}
+
+type failingChain struct {
+	*mockChain
+	failCreateErr error
+	failAskErr    error
+}
+
+func (f *failingChain) CreateTableWithCommit(
+	ctx context.Context,
+	mode int,
+	seatAddrs, agentIDs, modelLabels, sources [4]string,
+	buildCommit func(int) string,
+) (int, string, chain.TxResult, error) {
+	chain.EmitStatus(ctx, chain.StatusEvent{
+		Kind:        "CreateTable",
+		State:       chain.StatusRetrying,
+		Attempt:     2,
+		MaxAttempts: 4,
+		Message:     "Chain is slow, retrying CreateTable (attempt 2/4)...",
+	})
+	if f.failCreateErr != nil {
+		chain.EmitStatus(ctx, chain.StatusEvent{
+			Kind:        "CreateTable",
+			State:       chain.StatusFailed,
+			Attempt:     4,
+			MaxAttempts: 4,
+			Message:     "CreateTable could not be confirmed on onyx-1.",
+		})
+		return 0, "", chain.TxResult{}, f.failCreateErr
+	}
+	chain.EmitStatus(ctx, chain.StatusEvent{
+		Kind:    "CreateTable",
+		State:   chain.StatusConfirmed,
+		Message: "CreateTable confirmed on onyx-1.",
+	})
+	return f.mockChain.CreateTableWithCommit(ctx, mode, seatAddrs, agentIDs, modelLabels, sources, buildCommit)
+}
+
+func (f *failingChain) Ask(ctx context.Context, role string, tableID, to int, text string) (chain.TxResult, error) {
+	if f.failAskErr != nil {
+		chain.EmitStatus(ctx, chain.StatusEvent{
+			Kind:        "Ask",
+			State:       chain.StatusChecking,
+			Attempt:     1,
+			MaxAttempts: 4,
+			Message:     "Checking if Ask landed on onyx-1...",
+		})
+		return chain.TxResult{}, f.failAskErr
+	}
+	return f.mockChain.Ask(ctx, role, tableID, to, text)
+}
+
+func TestEngineChainStatusAndFriendlyAbortNoRawLeak(t *testing.T) {
+	bundle, err := content.Load()
+	if err != nil {
+		t.Fatalf("load content: %v", err)
+	}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open memory store: %v", err)
+	}
+	defer st.Close()
+
+	rawSecretDetail := "Post https://rpc.onyx.testnets.gno.land:443: dial tcp 3.218.61.37:443: context deadline exceeded"
+	fc := &failingChain{
+		mockChain:     newMockChain(),
+		failCreateErr: errors.New(rawSecretDetail),
+	}
+	eng := New(bundle, fc, st, newStubAgentProvider(), 110, 2*time.Minute, nil)
+
+	var streamed []Event
+	_, err = eng.RunMatch(context.Background(), MatchRequest{
+		MatchID:        "abort-create-match-01",
+		Mode:           ModeKnowing,
+		SeatAgentIDs:   [4]string{bundle.Roster[0].ID, bundle.Roster[1].ID, bundle.Roster[2].ID, bundle.Roster[3].ID},
+		Featured:       true, // Must be cleared to false on abort!
+		ForcedImposter: 1,
+	}, func(ev Event) {
+		streamed = append(streamed, ev)
+	})
+	if err == nil {
+		t.Fatalf("expected error on CreateTable failure")
+	}
+
+	var sawChainStatus bool
+	var abortedReason string
+	for _, ev := range streamed {
+		if ev.Type == "chain_status" {
+			sawChainStatus = true
+		}
+		if ev.Type == "aborted" {
+			var p struct {
+				Reason string `json:"reason"`
+			}
+			_ = json.Unmarshal(ev.Payload, &p)
+			abortedReason = p.Reason
+		}
+		// No SSE event may ever leak raw RPC URLs, IPs, or Go deadline errors.
+		s := string(ev.Payload)
+		for _, bad := range []string{"https://", "rpc.onyx", "3.218.61.37", "context deadline exceeded", "dial tcp"} {
+			if strings.Contains(strings.ToLower(s), strings.ToLower(bad)) {
+				t.Fatalf("SSE event %s leaked raw error detail %q: %s", ev.Type, bad, s)
+			}
+		}
+	}
+	if !sawChainStatus {
+		t.Fatalf("expected live chain_status events to be emitted")
+	}
+	if abortedReason == "" {
+		t.Fatalf("expected friendly aborted reason in SSE stream")
+	}
+
+	// Verify SQLite archive: status="aborted", featured=false, friendly abort_reason stored, events archived.
+	rec, err := st.GetMatch(context.Background(), "abort-create-match-01")
+	if err != nil {
+		t.Fatalf("GetMatch aborted: %v", err)
+	}
+	if rec.Status != "aborted" || rec.Featured || rec.AbortReason != abortedReason {
+		t.Fatalf("unexpected archived aborted match: %+v", rec)
+	}
+	for _, bad := range []string{"https://", "rpc.onyx", "deadline exceeded"} {
+		if strings.Contains(strings.ToLower(rec.AbortReason), bad) {
+			t.Fatalf("stored abort_reason leaked raw error detail %q: %q", bad, rec.AbortReason)
+		}
+	}
+	evs, err := st.GetEvents(context.Background(), "abort-create-match-01", 0)
+	if err != nil || len(evs) < 2 {
+		t.Fatalf("expected archived events for aborted match, got %d (err=%v)", len(evs), err)
+	}
+
+	// Second check: mid-match failure during Ask also archives partial transcript cleanly without raw error leak.
+	fcMid := &failingChain{
+		mockChain:  newMockChain(),
+		failAskErr: errors.New("agent1.Ask broadcast error: Post https://rpc.onyx.testnets.gno.land:443: EOF"),
+	}
+	engMid := New(bundle, fcMid, st, newStubAgentProvider(), 110, 2*time.Minute, nil)
+	_, err = engMid.RunMatch(context.Background(), MatchRequest{
+		MatchID:        "abort-mid-match-02",
+		Mode:           ModeChaos,
+		SeatAgentIDs:   [4]string{bundle.Roster[0].ID, bundle.Roster[1].ID, bundle.Roster[2].ID, bundle.Roster[3].ID},
+		ForcedImposter: 0,
+	}, nil)
+	if err == nil {
+		t.Fatalf("expected error on Ask failure")
+	}
+	recMid, err := st.GetMatch(context.Background(), "abort-mid-match-02")
+	if err != nil || recMid.Status != "aborted" || recMid.Featured || recMid.TableID != 1 {
+		t.Fatalf("unexpected mid-match abort record: %+v (err=%v)", recMid, err)
+	}
+	if strings.Contains(recMid.AbortReason, "https://") || strings.Contains(recMid.AbortReason, "EOF") {
+		t.Fatalf("mid-match abort reason leaked raw error: %q", recMid.AbortReason)
+	}
+}
+
+type failFirstAttemptProvider struct {
+	inner *stubAgentProvider
+}
+
+func (p *failFirstAttemptProvider) Ask(ctx context.Context, v SeatView, hint string) (AskMove, error) {
+	if hint == "" {
+		return AskMove{}, errors.New("simulated first-attempt parse error")
+	}
+	return p.inner.Ask(ctx, v, hint)
+}
+func (p *failFirstAttemptProvider) Answer(ctx context.Context, v SeatView, hint string) (TextMove, error) {
+	if hint == "" {
+		return TextMove{}, errors.New("simulated first-attempt parse error")
+	}
+	return p.inner.Answer(ctx, v, hint)
+}
+func (p *failFirstAttemptProvider) Discuss(ctx context.Context, v SeatView, hint string) (TextMove, error) {
+	if hint == "" {
+		return TextMove{}, errors.New("simulated first-attempt parse error")
+	}
+	return p.inner.Discuss(ctx, v, hint)
+}
+func (p *failFirstAttemptProvider) Poll(ctx context.Context, v SeatView, hint string) (PollMove, error) {
+	if hint == "" {
+		return PollMove{}, errors.New("simulated first-attempt parse error")
+	}
+	return p.inner.Poll(ctx, v, hint)
+}
+func (p *failFirstAttemptProvider) Vote(ctx context.Context, v SeatView, hint string) (VoteMove, error) {
+	if hint == "" {
+		return VoteMove{}, errors.New("simulated first-attempt parse error")
+	}
+	return p.inner.Vote(ctx, v, hint)
+}
+
+func TestEngineEnforcesMinLLMCallFloorWhenLegacyCapPassed(t *testing.T) {
+	bundle, err := content.Load()
+	if err != nil {
+		t.Fatalf("load content: %v", err)
+	}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open memory store: %v", err)
+	}
+	defer st.Close()
+
+	// Pass legacy cap of 110; engine.New must lift it to >= 150 so worst-case 136 calls (68 turns x 2)
+	// settle cleanly instead of self-aborting before Voting.
+	eng := New(bundle, newMockChain(), st, &failFirstAttemptProvider{inner: newStubAgentProvider()}, 110, 2*time.Minute, nil)
+	if eng.maxLLMCalls < 150 {
+		t.Fatalf("expected min LLM call floor >= 150, got %d", eng.maxLLMCalls)
+	}
+	outcome, err := eng.RunMatch(context.Background(), MatchRequest{
+		Mode:           ModeKnowing,
+		SeatAgentIDs:   [4]string{bundle.Roster[0].ID, bundle.Roster[1].ID, bundle.Roster[2].ID, bundle.Roster[3].ID},
+		ForcedImposter: 2,
+	}, nil)
+	if err != nil {
+		t.Fatalf("expected 136-call worst-case match to settle cleanly under floor, got err: %v", err)
+	}
+	if outcome.TxCount != 70 {
+		t.Fatalf("expected 70 on-chain txs for settled match, got %d", outcome.TxCount)
+	}
+}
+
+func TestFriendlyAbortReasonInsufficientCoinsIsNotNetworkBusy(t *testing.T) {
+	raw := errors.New("dealer.CreateTable deliver failed: storage deposit processing encountered one or more errors: lockStorageDeposit failed for realm gno.land/r/g17y/imposterinn: unable to transfer deposit, insufficient coins error")
+	msg := FriendlyAbortReason("CreateTable", "onyx-1", raw)
+	lower := strings.ToLower(msg)
+	if strings.Contains(lower, "network was busy") || strings.Contains(lower, "gno.land/r/") || strings.Contains(lower, "lockstoragedeposit") {
+		t.Fatalf("unexpected/misleading friendly abort reason: %q", msg)
+	}
+	if !strings.Contains(lower, "wallet") || !strings.Contains(lower, "deposit") {
+		t.Fatalf("expected wallet/deposit explanation in friendly abort reason, got %q", msg)
+	}
+}
+
+func TestEngineWallClockFloorAndDeadlineAbortReason(t *testing.T) {
+	bundle, err := content.Load()
+	if err != nil {
+		t.Fatalf("load content: %v", err)
+	}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open memory store: %v", err)
+	}
+	defer st.Close()
+
+	// 1. Legacy 720s wall-clock cap must be lifted to >= 1200s floor.
+	eng := New(bundle, newMockChain(), st, newStubAgentProvider(), 110, 720*time.Second, nil)
+	if eng.wallClockCap < 1200*time.Second {
+		t.Fatalf("expected wallClockCap floor >= 1200s, got %s", eng.wallClockCap)
+	}
+
+	// 2. Expiring match deadline during a mid-match chain call must classify as time-limit abort,
+	// NOT "Lost connection to onyx-1".
+	shortCtx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+
+	fc := &failingChain{
+		mockChain: newMockChain(),
+	}
+	fc.failAskErr = context.DeadlineExceeded
+	// Use a dedicated deadline-waiting chain wrapper on Ask so CreateMatch & CreateTable succeed first.
+	dc := &deadlineWaitAskChain{mockChain: newMockChain()}
+	_ = fc
+	eng2 := New(bundle, dc, st, newStubAgentProvider(), 160, 1200*time.Second, nil)
+	var abortedReason string
+	_, err = eng2.RunMatch(shortCtx, MatchRequest{
+		MatchID:        "wall-clock-abort-test-01",
+		Mode:           ModeChaos,
+		SeatAgentIDs:   [4]string{bundle.Roster[0].ID, bundle.Roster[1].ID, bundle.Roster[2].ID, bundle.Roster[3].ID},
+		ForcedImposter: 0,
+	}, func(ev Event) {
+		if ev.Type == "aborted" {
+			var p struct {
+				Reason string `json:"reason"`
+			}
+			_ = json.Unmarshal(ev.Payload, &p)
+			abortedReason = p.Reason
+		}
+	})
+	if err == nil {
+		t.Fatalf("expected error on expired match deadline")
+	}
+	want := "This match ran past its time limit and was closed. Partial transcript archived."
+	if abortedReason != want {
+		t.Fatalf("unexpected deadline abort reason:\n got: %q\nwant: %q", abortedReason, want)
+	}
+}
+
+type deadlineWaitAskChain struct {
+	*mockChain
+}
+
+func (d *deadlineWaitAskChain) Ask(ctx context.Context, _ string, _, _ int, _ string) (chain.TxResult, error) {
+	<-ctx.Done()
+	return chain.TxResult{}, ctx.Err()
 }
 
 func containsSubstr(haystack, needle string) bool {

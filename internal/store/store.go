@@ -22,6 +22,7 @@ type MatchRecord struct {
 	Mode         string `json:"mode"`
 	Detective    bool   `json:"detective"`
 	Status       string `json:"status"` // running | settled | aborted
+	AbortReason  string `json:"abortReason,omitempty"`
 	Winner       string `json:"winner"` // insiders | imposter | ""
 	Accused      int    `json:"accused"`
 	ImposterSeat int    `json:"imposterSeat"`
@@ -90,6 +91,7 @@ CREATE TABLE IF NOT EXISTS matches (
 	mode TEXT NOT NULL,
 	detective INTEGER NOT NULL DEFAULT 0,
 	status TEXT NOT NULL,
+	abort_reason TEXT NOT NULL DEFAULT '',
 	winner TEXT NOT NULL DEFAULT '',
 	accused INTEGER NOT NULL DEFAULT -1,
 	imposter_seat INTEGER NOT NULL DEFAULT -1,
@@ -145,13 +147,46 @@ CREATE TABLE IF NOT EXISTS app_settings (
 	if err != nil {
 		return fmt.Errorf("migrate sqlite: %w", err)
 	}
+	if err := s.ensureColumn("matches", "abort_reason", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("migrate matches.abort_reason: %w", err)
+	}
+	// Guarantee aborted matches are never marked featured in existing databases.
+	if _, err := s.db.Exec(`UPDATE matches SET featured=0 WHERE status='aborted' AND featured!=0`); err != nil {
+		return fmt.Errorf("clear featured on aborted matches: %w", err)
+	}
 	return nil
+}
+
+func (s *Store) ensureColumn(table, column, colDef string) error {
+	rows, err := s.db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = s.db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, colDef))
+	return err
 }
 
 func (s *Store) MarkInterruptedAborted(ctx context.Context) (int64, error) {
 	now := time.Now().Unix()
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE matches SET status='aborted', finished_at=? WHERE status='running'`,
+		`UPDATE matches SET status='aborted', featured=0, abort_reason='Match was interrupted before finishing.', finished_at=? WHERE status='running'`,
 		now,
 	)
 	if err != nil {
@@ -166,15 +201,15 @@ func (s *Store) CreateMatch(ctx context.Context, m MatchRecord, ipHash string) e
 		det = 1
 	}
 	feat := 0
-	if m.Featured {
+	if m.Featured && m.Status != "aborted" {
 		feat = 1
 	}
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO matches (
-	match_id, table_id, mode, detective, status, winner, accused, imposter_seat,
+	match_id, table_id, mode, detective, status, abort_reason, winner, accused, imposter_seat,
 	secret, realm_path, chain_id, featured, created_at, finished_at, visitor_id, ip_hash
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.MatchID, m.TableID, m.Mode, det, m.Status, m.Winner, m.Accused, m.ImposterSeat,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.MatchID, m.TableID, m.Mode, det, m.Status, m.AbortReason, m.Winner, m.Accused, m.ImposterSeat,
 		m.Secret, m.RealmPath, m.ChainID, feat, m.CreatedAt, m.FinishedAt, m.VisitorID, ipHash,
 	)
 	return err
@@ -186,17 +221,27 @@ func (s *Store) UpdateMatchTableID(ctx context.Context, matchID string, tableID 
 }
 
 func (s *Store) SettleMatch(ctx context.Context, matchID string, winner string, accused int, imposterSeat int, secret string) error {
+	var featuredCount int
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM matches WHERE status='settled' AND featured=1`).Scan(&featuredCount)
+	autoFeature := 0
+	if featuredCount < 4 {
+		autoFeature = 1
+	}
 	_, err := s.db.ExecContext(ctx, `
 UPDATE matches
-SET status='settled', winner=?, accused=?, imposter_seat=?, secret=?, finished_at=?
+SET status='settled', abort_reason='', winner=?, accused=?, imposter_seat=?, secret=?,
+    featured=CASE WHEN featured=1 OR ?=1 THEN 1 ELSE 0 END, finished_at=?
 WHERE match_id=?`,
-		winner, accused, imposterSeat, secret, time.Now().Unix(), matchID,
+		winner, accused, imposterSeat, secret, autoFeature, time.Now().Unix(), matchID,
 	)
 	return err
 }
 
-func (s *Store) AbortMatch(ctx context.Context, matchID string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE matches SET status='aborted', finished_at=? WHERE match_id=?`, time.Now().Unix(), matchID)
+func (s *Store) AbortMatch(ctx context.Context, matchID string, reason string) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE matches SET status='aborted', featured=0, abort_reason=?, finished_at=? WHERE match_id=?`,
+		reason, time.Now().Unix(), matchID,
+	)
 	return err
 }
 
@@ -211,20 +256,23 @@ VALUES (?, ?, ?, ?, ?)`,
 
 func (s *Store) GetMatch(ctx context.Context, matchID string) (*MatchRecord, error) {
 	row := s.db.QueryRowContext(ctx, `
-SELECT match_id, table_id, mode, detective, status, winner, accused, imposter_seat,
+SELECT match_id, table_id, mode, detective, status, abort_reason, winner, accused, imposter_seat,
        secret, realm_path, chain_id, featured, created_at, finished_at, visitor_id
 FROM matches WHERE match_id=?`, matchID)
 	var m MatchRecord
 	var det, feat int
 	err := row.Scan(
-		&m.MatchID, &m.TableID, &m.Mode, &det, &m.Status, &m.Winner, &m.Accused, &m.ImposterSeat,
+		&m.MatchID, &m.TableID, &m.Mode, &det, &m.Status, &m.AbortReason, &m.Winner, &m.Accused, &m.ImposterSeat,
 		&m.Secret, &m.RealmPath, &m.ChainID, &feat, &m.CreatedAt, &m.FinishedAt, &m.VisitorID,
 	)
 	if err != nil {
 		return nil, err
 	}
 	m.Detective = det != 0
-	m.Featured = feat != 0
+	m.Featured = feat != 0 && m.Status == "settled"
+	if m.Status == "aborted" && m.AbortReason == "" {
+		m.AbortReason = "This match ended early before settling on-chain."
+	}
 	return &m, nil
 }
 
@@ -250,19 +298,40 @@ FROM events WHERE match_id=? AND seq>? ORDER BY seq ASC`, matchID, afterSeq)
 }
 
 func (s *Store) ListReplays(ctx context.Context, mode string, limit int) ([]MatchRecord, error) {
+	return s.ListReplaysByStatus(ctx, mode, "all", limit)
+}
+
+// ListReplaysByStatus returns archived matches filtered by statusFilter:
+// - "settled" / "finished": settled matches only (ordered featured DESC, created_at DESC)
+// - "aborted": aborted matches only (ordered created_at DESC)
+// - "" / "all": both settled and aborted matches, ordering settled/featured first so
+//   aborted archives never crowd out finished matches.
+func (s *Store) ListReplaysByStatus(ctx context.Context, mode, statusFilter string, limit int) ([]MatchRecord, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
 	query := `
-SELECT match_id, table_id, mode, detective, status, winner, accused, imposter_seat,
+SELECT match_id, table_id, mode, detective, status, abort_reason, winner, accused, imposter_seat,
        secret, realm_path, chain_id, featured, created_at, finished_at, visitor_id
-FROM matches WHERE status='settled'`
+FROM matches WHERE `
+	switch statusFilter {
+	case "settled", "finished":
+		query += `status='settled'`
+	case "aborted":
+		query += `status='aborted'`
+	default:
+		query += `status IN ('settled', 'aborted')`
+	}
 	var args []any
 	if mode == "knowing" || mode == "chaos" {
 		query += ` AND mode=?`
 		args = append(args, mode)
 	}
-	query += ` ORDER BY featured DESC, created_at DESC LIMIT ?`
+	if statusFilter == "aborted" {
+		query += ` ORDER BY created_at DESC LIMIT ?`
+	} else {
+		query += ` ORDER BY CASE WHEN status='settled' THEN 0 ELSE 1 END, featured DESC, created_at DESC LIMIT ?`
+	}
 	args = append(args, limit)
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -275,13 +344,16 @@ FROM matches WHERE status='settled'`
 		var m MatchRecord
 		var det, feat int
 		if err := rows.Scan(
-			&m.MatchID, &m.TableID, &m.Mode, &det, &m.Status, &m.Winner, &m.Accused, &m.ImposterSeat,
+			&m.MatchID, &m.TableID, &m.Mode, &det, &m.Status, &m.AbortReason, &m.Winner, &m.Accused, &m.ImposterSeat,
 			&m.Secret, &m.RealmPath, &m.ChainID, &feat, &m.CreatedAt, &m.FinishedAt, &m.VisitorID,
 		); err != nil {
 			return nil, err
 		}
 		m.Detective = det != 0
-		m.Featured = feat != 0
+		m.Featured = feat != 0 && m.Status == "settled"
+		if m.Status == "aborted" && m.AbortReason == "" {
+			m.AbortReason = "This match ended early before settling on-chain."
+		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -309,18 +381,27 @@ func (s *Store) TotalSpend(ctx context.Context) (float64, error) {
 	return s.SpendSince(ctx, 0)
 }
 
+// CountMatchesSince counts active (running) and finished (settled) matches created since sinceUnix.
+// Aborted/failed deals are strictly excluded from daily caps.
 func (s *Store) CountMatchesSince(ctx context.Context, sinceUnix int64) (int, error) {
 	var cnt int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM matches WHERE created_at >= ?`, sinceUnix).Scan(&cnt)
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM matches WHERE created_at >= ? AND status IN ('running', 'settled')`,
+		sinceUnix,
+	).Scan(&cnt)
 	return cnt, err
 }
 
+// CountVisitorMatchesSince counts ONLY active (running) and finished (settled) matches for a visitor.
+// Aborted/failed deals never consume the visitor's hourly match allowance.
 func (s *Store) CountVisitorMatchesSince(ctx context.Context, visitorID, ipHash string, sinceUnix int64) (int, error) {
 	var cnt int
 	err := s.db.QueryRowContext(ctx, `
 SELECT COUNT(*) FROM matches
-WHERE created_at >= ? AND (visitor_id = ? OR (ip_hash != '' AND ip_hash = ?))`,
-		sinceUnix, visitorID, ipHash,
+WHERE created_at >= ?
+  AND status IN ('running', 'settled')
+  AND ((? != '' AND visitor_id = ?) OR (? != '' AND ip_hash = ?))`,
+		sinceUnix, visitorID, visitorID, ipHash, ipHash,
 	).Scan(&cnt)
 	return cnt, err
 }

@@ -21,6 +21,7 @@ type Config struct {
 	// Gno chain
 	GnoChainID          string
 	GnoRPCURL           string
+	GnoRPCFallbackURLs  []string
 	GnoFaucetURL        string
 	GnoExplorerURL      string
 	GnoGnowebURL        string
@@ -71,6 +72,29 @@ func (c *Config) Public() PublicConfig {
 	}
 }
 
+// GnoRPCEndpoints returns the deduplicated ordered list [primary, ...fallbacks].
+func (c *Config) GnoRPCEndpoints() []string {
+	out := make([]string, 0, 1+len(c.GnoRPCFallbackURLs))
+	seen := make(map[string]struct{}, 1+len(c.GnoRPCFallbackURLs))
+	add := func(raw string) {
+		u := strings.TrimSpace(raw)
+		if u == "" {
+			return
+		}
+		key := strings.TrimRight(u, "/")
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, u)
+	}
+	add(c.GnoRPCURL)
+	for _, fb := range c.GnoRPCFallbackURLs {
+		add(fb)
+	}
+	return out
+}
+
 // Load reads optional dotenvPath (if present) without overriding existing process env vars,
 // then parses and validates the configuration.
 func Load(dotenvPath string) (*Config, error) {
@@ -88,6 +112,7 @@ func Load(dotenvPath string) (*Config, error) {
 		DBPath:                   envStr("DB_PATH", "./data/imposterinn.sqlite"),
 		GnoChainID:               envStr("GNO_CHAIN_ID", "onyx-1"),
 		GnoRPCURL:                envStr("GNO_RPC_URL", "https://rpc.onyx.testnets.gno.land:443"),
+		GnoRPCFallbackURLs:       envCSV("GNO_RPC_FALLBACK_URLS"),
 		GnoFaucetURL:             envStr("GNO_FAUCET_URL", "https://faucet.gno.land"),
 		GnoExplorerURL:           envStr("GNO_EXPLORER_URL", "https://gnoscan.io"),
 		GnoGnowebURL:             envStr("GNO_GNOWEB_URL", "https://onyx.testnets.gno.land"),
@@ -108,8 +133,8 @@ func Load(dotenvPath string) (*Config, error) {
 		MaxConcurrentMatches:     envInt("MAX_CONCURRENT_MATCHES", 3),
 		MaxMatchesPerVisitorHour: envInt("MAX_MATCHES_PER_VISITOR_PER_HOUR", 2),
 		MaxMatchesPerDayGlobal:   envInt("MAX_MATCHES_PER_DAY_GLOBAL", 40),
-		MaxLLMCallsPerMatch:      envInt("MAX_LLM_CALLS_PER_MATCH", 110),
-		MatchWallClockLimitSec:   envInt("MATCH_WALL_CLOCK_LIMIT_SECONDS", 720),
+		MaxLLMCallsPerMatch:      envInt("MAX_LLM_CALLS_PER_MATCH", 160),
+		MatchWallClockLimitSec:   envInt("MATCH_WALL_CLOCK_LIMIT_SECONDS", 1200),
 		DailyBudgetUSD:           envFloat("DAILY_BUDGET_USD", 2.00),
 		TotalBudgetUSD:           envFloat("TOTAL_BUDGET_USD", 8.00),
 		KillSwitch:               envBool("KILL_SWITCH", false),
@@ -191,6 +216,22 @@ func envStr(k, def string) string {
 		return strings.TrimSpace(v)
 	}
 	return def
+}
+
+func envCSV(k string) []string {
+	raw := envStr(k, "")
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		trimmed := strings.TrimSpace(p)
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func envInt(k string, def int) int {

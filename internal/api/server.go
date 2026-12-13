@@ -566,11 +566,11 @@ func (s *Server) suggestReplayID(ctx context.Context, mode string) string {
 	if s.store == nil {
 		return ""
 	}
-	replays, err := s.store.ListReplays(ctx, mode, 1)
+	replays, err := s.store.ListReplaysByStatus(ctx, mode, "settled", 1)
 	if err == nil && len(replays) > 0 {
 		return replays[0].MatchID
 	}
-	replays, err = s.store.ListReplays(ctx, "", 1)
+	replays, err = s.store.ListReplaysByStatus(ctx, "", "settled", 1)
 	if err == nil && len(replays) > 0 {
 		return replays[0].MatchID
 	}
@@ -687,17 +687,25 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	deny429 := func(reason string) {
+	deny429 := func(reasonWithReplay, reasonWithoutReplay string) {
 		wipeSeatKeys()
+		suggestion := s.suggestReplayID(r.Context(), req.Mode)
+		reason := reasonWithReplay
+		if suggestion == "" {
+			reason = reasonWithoutReplay
+		}
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{
 			"reason":           reason,
-			"replaySuggestion": s.suggestReplayID(r.Context(), req.Mode),
+			"replaySuggestion": suggestion,
 		})
 	}
 
 	// 1. Kill switch
 	if s.killSwitch.Load() {
-		deny429("Live deals are paused for a breather. Watch a featured replay while the barkeep polishes the mugs.")
+		deny429(
+			"Live deals are paused for a breather. Watch a featured replay while the barkeep polishes the mugs.",
+			"Live deals are paused for a breather. Please check back shortly while the barkeep polishes the mugs.",
+		)
 		return
 	}
 
@@ -754,7 +762,10 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 
 	// 3. Concurrency cap
 	if s.hub.activeCount() >= s.cfg.MaxConcurrentMatches {
-		deny429("All tavern tables are currently full. Watch a featured replay or try again in a minute!")
+		deny429(
+			"All tavern tables are currently full. Watch a featured replay or try again in a minute!",
+			"All tavern tables are currently full. Please try again in a minute.",
+		)
 		return
 	}
 
@@ -768,25 +779,37 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		if hasHouseSeat {
 			dailySpend, err := s.store.SpendSince(r.Context(), dayAgo)
 			if err == nil && s.cfg.DailyBudgetUSD > 0 && dailySpend >= s.cfg.DailyBudgetUSD {
-				deny429("Today's tavern house budget is spent. Try a BYOK match or watch a featured on-chain replay!")
+				deny429(
+					"Today's tavern house budget is spent. Try a BYOK match or watch a featured on-chain replay!",
+					"Today's tavern house budget is spent. Try a BYOK match or check back tomorrow.",
+				)
 				return
 			}
 			totalSpend, err := s.store.TotalSpend(r.Context())
 			if err == nil && s.cfg.TotalBudgetUSD > 0 && totalSpend >= s.cfg.TotalBudgetUSD {
-				deny429("The hackathon house budget is complete. Try BYOK seats or explore our featured on-chain replays!")
+				deny429(
+					"The hackathon house budget is complete. Try BYOK seats or explore our featured on-chain replays!",
+					"The hackathon house budget is complete. Try BYOK seats to keep dealing live.",
+				)
 				return
 			}
 		}
 
 		globalToday, err := s.store.CountMatchesSince(r.Context(), dayAgo)
 		if err == nil && s.cfg.MaxMatchesPerDayGlobal > 0 && globalToday >= s.cfg.MaxMatchesPerDayGlobal {
-			deny429("The tavern reached its daily deal cap. Watch a featured replay!")
+			deny429(
+				"The tavern reached its daily deal cap. Watch a featured replay!",
+				"The tavern reached its daily deal cap. Please check back tomorrow.",
+			)
 			return
 		}
 
 		visitorHourly, err := s.store.CountVisitorMatchesSince(r.Context(), existingSID, ipHash, hourAgo)
 		if err == nil && s.cfg.MaxMatchesPerVisitorHour > 0 && visitorHourly >= s.cfg.MaxMatchesPerVisitorHour {
-			deny429("You have dealt enough rounds this hour. Watch a replay while the deck cools down!")
+			deny429(
+				"You have dealt enough rounds this hour. Watch a replay while the deck cools down!",
+				"You have dealt enough rounds this hour. Please wait a bit while the deck cools down.",
+			)
 			return
 		}
 	}
@@ -798,7 +821,10 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 	active := s.hub.tryRegister(s.cfg.MaxConcurrentMatches, matchID, req.Mode, req.Detective, newSID, cancel)
 	if active == nil {
 		cancel()
-		deny429("All tavern tables are currently full. Watch a featured replay or try again in a minute!")
+		deny429(
+			"All tavern tables are currently full. Watch a featured replay or try again in a minute!",
+			"All tavern tables are currently full. Please try again in a minute.",
+		)
 		return
 	}
 
@@ -832,10 +858,17 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 
 		if err != nil {
 			s.logger.Warn("live match ended with error", "match_id", matchID, "err", err)
+			active.ensureAbortedEvent(engine.FriendlyAbortReason("", s.cfg.GnoChainID, err))
 			active.finish("aborted")
 			return
 		}
-		s.logger.Info("live match settled", "match_id", matchID, "table_id", outcome.TableID, "insiders_win", outcome.InsidersWin)
+		s.logger.Info("live match settled",
+			"match_id", matchID,
+			"table_id", outcome.TableID,
+			"insiders_win", outcome.InsidersWin,
+			"tx_count", outcome.TxCount,
+			"total_gas_used", outcome.TotalGasUsed,
+		)
 		s.boardCache.invalidate()
 		active.finish("settled")
 	}(seatConfigs)
@@ -1159,13 +1192,19 @@ func (s *Server) handleListReplays(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mode := strings.TrimSpace(r.URL.Query().Get("mode"))
+	statusFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
+	switch statusFilter {
+	case "settled", "finished", "aborted", "all", "":
+	default:
+		statusFilter = "all"
+	}
 	limit := 20
 	if lStr := strings.TrimSpace(r.URL.Query().Get("limit")); lStr != "" {
 		if parsed, err := strconv.Atoi(lStr); err == nil && parsed > 0 && parsed <= 100 {
 			limit = parsed
 		}
 	}
-	records, err := s.store.ListReplays(r.Context(), mode, limit)
+	records, err := s.store.ListReplaysByStatus(r.Context(), mode, statusFilter, limit)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to list replays"})
 		return
@@ -1184,14 +1223,17 @@ func (s *Server) handleGetReplay(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if rec.Status != "settled" {
-		writeJSON(w, http.StatusConflict, map[string]any{"error": "replay available only for settled matches"})
+	if rec.Status != "settled" && rec.Status != "aborted" {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "replay available once match finishes"})
 		return
 	}
 	events, err := s.store.GetEvents(r.Context(), matchID, 0)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to load replay events"})
 		return
+	}
+	if events == nil {
+		events = []store.StoredEvent{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"match":  rec,
@@ -1235,7 +1277,7 @@ func (s *Server) getLeaderboardCached(ctx context.Context) LeaderboardResponse {
 	source := "empty"
 
 	if s.chainQuery != nil && s.isChainReady() {
-		qctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		qctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 		defer cancel()
 
 		// Prefer GetModelLeaderboard() so House and BYOK models appear under their display label|source.
@@ -1541,10 +1583,17 @@ func (s *Server) handleAdminSeedMatch(w http.ResponseWriter, r *http.Request) {
 		})
 		if err != nil {
 			s.logger.Warn("seed match ended with error", "match_id", matchID, "err", err)
+			active.ensureAbortedEvent(engine.FriendlyAbortReason("", s.cfg.GnoChainID, err))
 			active.finish("aborted")
 			return
 		}
-		s.logger.Info("seed match settled", "match_id", matchID, "table_id", outcome.TableID, "featured", req.Featured)
+		s.logger.Info("seed match settled",
+			"match_id", matchID,
+			"table_id", outcome.TableID,
+			"featured", req.Featured,
+			"tx_count", outcome.TxCount,
+			"total_gas_used", outcome.TotalGasUsed,
+		)
 		s.boardCache.invalidate()
 		active.finish("settled")
 	}()

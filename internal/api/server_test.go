@@ -109,11 +109,12 @@ func (c *stubLLMControl) TestConnection(_ context.Context, providerID, _, modelI
 }
 
 type fakeChain struct {
-	mu       sync.Mutex
-	nextID   int
-	delay    time.Duration
-	evalMap  map[string]string
-	notReady bool
+	mu            sync.Mutex
+	nextID        int
+	delay         time.Duration
+	evalMap       map[string]string
+	notReady      bool
+	failCreateErr error
 }
 
 func (f *fakeChain) Ready() bool {
@@ -159,11 +160,22 @@ func (f *fakeChain) wait(ctx context.Context) error {
 		return nil
 	}
 }
+func (f *fakeChain) setFailCreate(err error) {
+	f.mu.Lock()
+	f.failCreateErr = err
+	f.mu.Unlock()
+}
+
 func (f *fakeChain) CreateTableWithCommit(ctx context.Context, _ int, _, _, _, _ [4]string, buildCommit func(int) string) (int, string, chain.TxResult, error) {
 	if err := f.wait(ctx); err != nil {
 		return 0, "", chain.TxResult{}, err
 	}
 	f.mu.Lock()
+	ferr := f.failCreateErr
+	if ferr != nil {
+		f.mu.Unlock()
+		return 0, "", chain.TxResult{}, ferr
+	}
 	f.nextID++
 	id := f.nextID
 	f.mu.Unlock()
@@ -1087,6 +1099,243 @@ func TestAtomicConcurrencyCapAndEmptyReplaysArray(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"replays":[]`) {
 		t.Fatalf("expected empty JSON array for /api/replays, got %s", rec.Body.String())
+	}
+}
+
+func TestAbortedMatchExcludedFromQuotaFeaturedLeaderboardAndSmart429(t *testing.T) {
+	bundle, err := content.Load()
+	if err != nil {
+		t.Fatalf("load content: %v", err)
+	}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer st.Close()
+
+	fc := &fakeChain{}
+	cfg := &config.Config{
+		Port:                     8080,
+		PublicBaseURL:            "http://127.0.0.1:8080",
+		AllowedOrigin:            "http://127.0.0.1:8080",
+		SessionSecret:            "test-session-secret-quota-smart429-000000000000000000000000000",
+		AdminToken:               "admin-quota-test-token",
+		GnoChainID:               "onyx-1",
+		GnoRealmPath:             "gno.land/r/g1test/imposterinn",
+		GnoGnowebURL:             "https://onyx.testnets.gno.land",
+		GnoExplorerURL:           "https://gnoscan.io",
+		HouseProvider:            "groq",
+		MaxConcurrentMatches:     3,
+		MaxMatchesPerVisitorHour: 2,
+		MaxMatchesPerDayGlobal:   10,
+		MaxLLMCallsPerMatch:      110,
+		MatchWallClockLimitSec:   120,
+		DailyBudgetUSD:           2.00,
+		TotalBudgetUSD:           8.00,
+	}
+
+	eng := engine.New(bundle, fc, st, stubAgentProvider{}, cfg.MaxLLMCallsPerMatch, 2*time.Minute, nil)
+	srv := NewServer(ServerOptions{
+		Config:     cfg,
+		Bundle:     bundle,
+		Store:      st,
+		Engine:     eng,
+		ChainQuery: fc,
+		LLMReady:   true,
+	})
+	defer srv.Shutdown()
+
+	seats := []string{bundle.Roster[0].ID, bundle.Roster[1].ID, bundle.Roster[2].ID, bundle.Roster[3].ID}
+	postMatch := func(remoteAddr string, cookies []*http.Cookie, csrf string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]any{
+			"mode":         "knowing",
+			"seatAgentIds": seats,
+			"detective":    false,
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/matches", bytes.NewReader(body))
+		req.RemoteAddr = remoteAddr
+		if csrf != "" {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	waitIdle := func() {
+		deadline := time.Now().Add(4 * time.Second)
+		for srv.hub.activeCount() > 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if srv.hub.activeCount() != 0 {
+			t.Fatalf("matches did not complete in time; active=%d", srv.hub.activeCount())
+		}
+	}
+
+	// 1. Fail 3 matches in a row from the SAME visitor (limit is 2/hour).
+	// None of these aborted deals may consume hourly quota!
+	fc.setFailCreate(fmt.Errorf("Post https://rpc.onyx.testnets.gno.land:443: context deadline exceeded"))
+	const visitorIP = "198.51.100.42:12345"
+	var cookies []*http.Cookie
+	var csrf string
+	var lastAbortedID string
+
+	for i := 0; i < 3; i++ {
+		rec := postMatch(visitorIP, cookies, csrf)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("aborted deal #%d should not be rate-limited; got HTTP %d: %s", i+1, rec.Code, rec.Body.String())
+		}
+		cookies = rec.Result().Cookies()
+		var created struct {
+			MatchID   string `json:"matchId"`
+			CSRFToken string `json:"csrfToken"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &created)
+		csrf = created.CSRFToken
+		lastAbortedID = created.MatchID
+		waitIdle()
+	}
+
+	// Verify aborted matches are archived in GET /api/replays with status="aborted", featured=false, friendly abortReason.
+	repReq := httptest.NewRequest(http.MethodGet, "/api/replays", nil)
+	repRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(repRec, repReq)
+	if repRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/replays got %d", repRec.Code)
+	}
+	var repList struct {
+		Replays []store.MatchRecord `json:"replays"`
+	}
+	_ = json.Unmarshal(repRec.Body.Bytes(), &repList)
+	if len(repList.Replays) != 3 {
+		t.Fatalf("expected 3 archived aborted replays, got %d", len(repList.Replays))
+	}
+	for _, r := range repList.Replays {
+		if r.Status != "aborted" || r.Featured {
+			t.Fatalf("expected status=aborted & featured=false, got %+v", r)
+		}
+		if r.AbortReason == "" || strings.Contains(r.AbortReason, "https://") || strings.Contains(r.AbortReason, "deadline exceeded") {
+			t.Fatalf("expected friendly abortReason without raw URL/deadline, got %q", r.AbortReason)
+		}
+	}
+
+	// Verify GET /api/replays/{abortedID} returns 200 with recorded events (never crashes/409).
+	detailReq := httptest.NewRequest(http.MethodGet, "/api/replays/"+lastAbortedID, nil)
+	detailRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(detailRec, detailReq)
+	if detailRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/replays/{abortedID} expected 200, got %d: %s", detailRec.Code, detailRec.Body.String())
+	}
+
+	// Verify GET /api/replays?status=settled returns empty array (aborted matches excluded from finished/featured).
+	settledOnlyReq := httptest.NewRequest(http.MethodGet, "/api/replays?status=settled", nil)
+	settledOnlyRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(settledOnlyRec, settledOnlyReq)
+	if !strings.Contains(settledOnlyRec.Body.String(), `"replays":[]`) {
+		t.Fatalf("expected no settled replays yet, got %s", settledOnlyRec.Body.String())
+	}
+
+	// Verify GET /api/leaderboard has 0 games (aborted matches never counted).
+	lbReq := httptest.NewRequest(http.MethodGet, "/api/leaderboard", nil)
+	lbRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(lbRec, lbReq)
+	var lb LeaderboardResponse
+	_ = json.Unmarshal(lbRec.Body.Bytes(), &lb)
+	for _, row := range lb.BestLiar {
+		if row.Games != 0 {
+			t.Fatalf("aborted matches must not appear on leaderboard, got %+v", row)
+		}
+	}
+
+	// 2. Test Smart 429 WITHOUT any settled replays (even though 3 aborted matches exist!).
+	// Seed 2 "running" matches for another visitor to hit the hourly cap of 2 with zero settled replays.
+	const noReplayIP = "198.51.100.77:22222"
+	noReplayIPHash := srv.hashClientIP(httptest.NewRequest(http.MethodGet, "/", nil))
+	rTmp := httptest.NewRequest(http.MethodGet, "/", nil)
+	rTmp.RemoteAddr = noReplayIP
+	noReplayIPHash = srv.hashClientIP(rTmp)
+	nowUnix := time.Now().Unix()
+	_ = st.CreateMatch(context.Background(), store.MatchRecord{
+		MatchID: "run-a", Mode: "knowing", Status: "running", CreatedAt: nowUnix, VisitorID: "v-norp",
+	}, noReplayIPHash)
+	_ = st.CreateMatch(context.Background(), store.MatchRecord{
+		MatchID: "run-b", Mode: "knowing", Status: "running", CreatedAt: nowUnix, VisitorID: "v-norp",
+	}, noReplayIPHash)
+
+	rlNoReplay := postMatch(noReplayIP, nil, "")
+	if rlNoReplay.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 for visitor at hourly cap, got %d: %s", rlNoReplay.Code, rlNoReplay.Body.String())
+	}
+	var rlNoBody struct {
+		Reason           string `json:"reason"`
+		ReplaySuggestion string `json:"replaySuggestion"`
+	}
+	_ = json.Unmarshal(rlNoReplay.Body.Bytes(), &rlNoBody)
+	if rlNoBody.ReplaySuggestion != "" {
+		t.Fatalf("expected empty replaySuggestion when no settled replays exist (aborted must not be suggested), got %q", rlNoBody.ReplaySuggestion)
+	}
+	wantNoReplayMsg := "You have dealt enough rounds this hour. Please wait a bit while the deck cools down."
+	if rlNoBody.Reason != wantNoReplayMsg {
+		t.Fatalf("unexpected 429 message without replays:\n got: %q\nwant: %q", rlNoBody.Reason, wantNoReplayMsg)
+	}
+
+	// 3. Now let chain succeed and settle 2 real matches from visitorIP.
+	fc.setFailCreate(nil)
+	var settledIDs []string
+	for i := 0; i < 2; i++ {
+		rec := postMatch(visitorIP, cookies, csrf)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("settled deal #%d expected 201, got %d: %s", i+1, rec.Code, rec.Body.String())
+		}
+		cookies = rec.Result().Cookies()
+		var created struct {
+			MatchID   string `json:"matchId"`
+			CSRFToken string `json:"csrfToken"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &created)
+		csrf = created.CSRFToken
+		settledIDs = append(settledIDs, created.MatchID)
+		waitIdle()
+	}
+
+	// Verify finished matches appear FIRST in GET /api/replays and are auto-featured (featured=true),
+	// while aborted matches follow with featured=false.
+	repRec2 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(repRec2, httptest.NewRequest(http.MethodGet, "/api/replays", nil))
+	var repList2 struct {
+		Replays []store.MatchRecord `json:"replays"`
+	}
+	_ = json.Unmarshal(repRec2.Body.Bytes(), &repList2)
+	if len(repList2.Replays) != 5 {
+		t.Fatalf("expected 5 archived matches (2 settled + 3 aborted), got %d", len(repList2.Replays))
+	}
+	if repList2.Replays[0].Status != "settled" || !repList2.Replays[0].Featured ||
+		repList2.Replays[1].Status != "settled" || !repList2.Replays[1].Featured {
+		t.Fatalf("expected settled matches ordered first and auto-featured, got %+v", repList2.Replays[:2])
+	}
+	if repList2.Replays[2].Status != "aborted" || repList2.Replays[2].Featured {
+		t.Fatalf("expected aborted matches after settled with featured=false, got %+v", repList2.Replays[2])
+	}
+
+	// 4. 3rd deal from visitorIP now hits 429 WITH settled replaySuggestion & replay prompt!
+	rlWithReplay := postMatch(visitorIP, cookies, csrf)
+	if rlWithReplay.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 after 2 settled matches, got %d: %s", rlWithReplay.Code, rlWithReplay.Body.String())
+	}
+	var rlWithBody struct {
+		Reason           string `json:"reason"`
+		ReplaySuggestion string `json:"replaySuggestion"`
+	}
+	_ = json.Unmarshal(rlWithReplay.Body.Bytes(), &rlWithBody)
+	if rlWithBody.ReplaySuggestion != settledIDs[0] && rlWithBody.ReplaySuggestion != settledIDs[1] {
+		t.Fatalf("expected replaySuggestion to be a settled match ID (%v), got %q", settledIDs, rlWithBody.ReplaySuggestion)
+	}
+	wantWithReplayMsg := "You have dealt enough rounds this hour. Watch a replay while the deck cools down!"
+	if rlWithBody.Reason != wantWithReplayMsg {
+		t.Fatalf("unexpected 429 message with replays:\n got: %q\nwant: %q", rlWithBody.Reason, wantWithReplayMsg)
 	}
 }
 

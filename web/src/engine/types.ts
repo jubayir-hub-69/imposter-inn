@@ -1,5 +1,14 @@
 export type MatchMode = 'knowing' | 'chaos';
 
+export type MatchStatus = 'running' | 'settled' | 'finished' | 'aborted';
+
+export type ChainStatusState =
+  | 'submitting'
+  | 'retrying'
+  | 'checking'
+  | 'confirmed'
+  | 'failed';
+
 export type MatchPhase =
   | 'created'
   | 'questions'
@@ -204,6 +213,15 @@ export interface ChainTxPayload {
   status: 'pending' | 'confirmed' | 'failed';
 }
 
+export interface ChainStatusPayload {
+  kind: string;
+  state: ChainStatusState;
+  attempt?: number;
+  maxAttempts?: number;
+  message: string;
+  txHash?: string;
+}
+
 export interface FallbackPayload {
   seat: number;
   reason: string;
@@ -228,6 +246,7 @@ export type MatchEvent =
   | { seq: number; t: number; type: 'reveal'; payload: RevealPayload }
   | { seq: number; t: number; type: 'settled'; payload: SettledPayload }
   | { seq: number; t: number; type: 'chain_tx'; payload: ChainTxPayload }
+  | { seq: number; t: number; type: 'chain_status'; payload: ChainStatusPayload }
   | { seq: number; t: number; type: 'fallback'; payload: FallbackPayload }
   | { seq: number; t: number; type: 'aborted'; payload: AbortedPayload };
 

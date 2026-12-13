@@ -1,5 +1,9 @@
 import { useState } from 'react';
-import type { ApiReplaySummary } from '../engine/api';
+import {
+  formatFriendlyAbortReason,
+  isFinishedReplayStatus,
+  type ApiReplaySummary,
+} from '../engine/api';
 import type { MatchMode } from '../engine/types';
 
 interface ReplaysScreenProps {
@@ -33,7 +37,7 @@ export function ReplaysScreen({
             </h1>
             <p className="section-sub">
               Every settled live match on Gno.land plays back through the exact same reducer at 1x,
-              2x, or 4x speed. Try Detective mode to test your own nose.
+              2x, or 4x speed. Aborted deals are also archived here with their partial transcripts.
             </p>
           </div>
           <div className="speed-group" role="group" aria-label="Filter replays by mode">
@@ -99,12 +103,50 @@ export function ReplaysScreen({
         ) : (
           <div className="replays-shelf-grid">
             {filteredReplays.map((rep) => {
+              const isAborted = rep.status === 'aborted' || !isFinishedReplayStatus(rep.status);
               const outcomeText =
                 rep.winner === 'insiders'
                   ? 'Insiders Won'
                   : rep.accused === -1
                     ? 'Tie - Odd Agent Survived'
                     : 'Imposter Fooled the Room';
+
+              if (isAborted) {
+                return (
+                  <article
+                    key={rep.matchId}
+                    className="replay-shelf-card replay-shelf-card-aborted"
+                  >
+                    <div className="replay-card-top">
+                      <span className={`mode-chip mode-chip-${rep.mode}`}>
+                        {rep.mode === 'chaos' ? 'CHAOS' : 'LIAR KNOWS'}
+                        {rep.tableId > 0 ? ` | TABLE #${rep.tableId}` : ''}
+                      </span>
+                      <span className="replay-status-badge replay-badge-aborted">ABORTED</span>
+                    </div>
+
+                    <h2 className="replay-card-title">
+                      {rep.tableId > 0
+                        ? `Table #${rep.tableId} (${rep.chainId || 'onyx-1'})`
+                        : `Aborted Table (${rep.chainId || 'onyx-1'})`}
+                    </h2>
+                    <p className="replay-card-sub replay-abort-reason">
+                      {formatFriendlyAbortReason(rep.abortReason)}
+                    </p>
+
+                    <div className="replay-card-footer">
+                      <button
+                        type="button"
+                        className="btn-tavern-secondary"
+                        onClick={() => onWatchApiReplay(rep.matchId, false)}
+                      >
+                        Inspect Transcript
+                      </button>
+                    </div>
+                  </article>
+                );
+              }
+
               return (
                 <article key={rep.matchId} className="replay-shelf-card">
                   <div className="replay-card-top">

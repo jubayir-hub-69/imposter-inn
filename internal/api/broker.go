@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 
@@ -165,6 +166,35 @@ func (m *activeMatch) broadcastLocked(ev engine.Event) {
 			// Drop if subscriber buffer is saturated; client can resume via Last-Event-ID.
 		}
 	}
+}
+
+func (m *activeMatch) ensureAbortedEvent(reason string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.done {
+		return
+	}
+	for _, ev := range m.events {
+		if ev.Type == "aborted" {
+			return
+		}
+	}
+	raw, err := json.Marshal(map[string]any{"reason": reason})
+	if err != nil {
+		return
+	}
+	nextSeq := len(m.events) + 1
+	if len(m.events) > 0 && m.events[len(m.events)-1].Seq >= nextSeq {
+		nextSeq = m.events[len(m.events)-1].Seq + 1
+	}
+	ev := engine.Event{
+		Seq:     nextSeq,
+		T:       0,
+		Type:    "aborted",
+		Payload: raw,
+	}
+	m.events = append(m.events, ev)
+	m.broadcastLocked(ev)
 }
 
 func (m *activeMatch) finish(status string) {

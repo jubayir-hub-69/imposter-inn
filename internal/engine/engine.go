@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -14,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"imposter-inn/internal/chain"
 	"imposter-inn/internal/content"
 	"imposter-inn/internal/store"
 )
@@ -31,6 +33,11 @@ type Engine struct {
 	recentDeals []string // Last 3 dealt personality set signatures to avoid repetitive deals
 }
 
+const (
+	minLLMCallsPerMatch = 150
+	minWallClockCap     = 1200 * time.Second
+)
+
 func New(
 	bundle *content.Bundle,
 	chainClient ChainBackend,
@@ -40,11 +47,14 @@ func New(
 	wallClockCap time.Duration,
 	logger *slog.Logger,
 ) *Engine {
-	if maxLLMCalls <= 0 {
-		maxLLMCalls = 110
+	// A full 4-seat match has 68 turns (20 ask + 20 answer + 12 discuss + 12 poll + 4 vote),
+	// each allowing up to 2 attempts (136 worst-case calls). Enforce a safe floor so older
+	// env configs (e.g. 110) cannot self-abort a match mid-voting.
+	if maxLLMCalls < minLLMCallsPerMatch {
+		maxLLMCalls = minLLMCallsPerMatch
 	}
-	if wallClockCap <= 0 {
-		wallClockCap = 12 * time.Minute
+	if wallClockCap < minWallClockCap {
+		wallClockCap = minWallClockCap
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -115,6 +125,11 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 		}
 	}
 
+	// Stream live chain retry/verification progress to spectators via chain_status SSE events.
+	ctx = chain.WithStatusCallback(ctx, func(sev chain.StatusEvent) {
+		emit("chain_status", sev)
+	})
+
 	// Pick scenario, imposter seat, 4 distinct randomly dealt personalities (from pool of 8), and 16-byte random salt.
 	scenario := e.pickScenario(req.ForcedScenarioID)
 	imposterSeat := req.ForcedImposter
@@ -149,6 +164,9 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 		keyRole := e.content.KeyRoleForSeat(i)
 		addr, err := e.chain.AddressForRole(keyRole)
 		if err != nil {
+			friendly := FriendlyAbortReason("CreateTable", e.chain.ChainID(), err)
+			e.logger.Warn("match failed before table creation", "match_id", req.MatchID, "role", keyRole, "err", err)
+			emit("aborted", map[string]any{"reason": friendly})
 			return nil, fmt.Errorf("address for %s: %w", keyRole, err)
 		}
 		pers := personalities[i]
@@ -258,25 +276,63 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 		}
 	}
 
-	abortMatch := func(reason string) error {
-		emit("aborted", map[string]any{"reason": reason})
-		if e.store != nil {
-			_ = e.store.AbortMatch(context.Background(), req.MatchID)
+	var (
+		tableID      int
+		txCount      atomic.Int32
+		totalGasUsed atomic.Int64
+	)
+	recordTx := func(res chain.TxResult) {
+		txCount.Add(1)
+		if res.GasUsed > 0 {
+			totalGasUsed.Add(res.GasUsed)
 		}
-		return fmt.Errorf("match aborted: %s", reason)
 	}
 
-	// 1. CreateTable on-chain with SHA-256 pre-play commitment.
+	abortMatch := func(step string, rawErr error) error {
+		friendly := FriendlyAbortReason(step, e.chain.ChainID(), rawErr)
+		if errors.Is(parentCtx.Err(), context.Canceled) {
+			friendly = "Match ended early by the table host."
+		} else if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(parentCtx.Err(), context.DeadlineExceeded) {
+			friendly = "This match ran past its time limit and was closed. Partial transcript archived."
+		}
+		e.logger.Warn("match aborted",
+			"match_id", req.MatchID,
+			"table_id", tableID,
+			"step", step,
+			"friendly_reason", friendly,
+			"err", rawErr,
+		)
+		emit("aborted", map[string]any{"reason": friendly})
+		if e.store != nil {
+			_ = e.store.AbortMatch(context.Background(), req.MatchID, friendly)
+		}
+		return fmt.Errorf("match aborted (%s): %w", step, rawErr)
+	}
+
+	// 1. Pre-flight funding check (when supported by live chain client) so low wallet balance
+	// fails fast with a clear funding message instead of burning retries.
+	type fundingChecker interface {
+		CheckMatchFunding(ctx context.Context) error
+	}
+	if fc, ok := e.chain.(fundingChecker); ok {
+		if err := fc.CheckMatchFunding(ctx); err != nil {
+			return nil, abortMatch("CreateTable", err)
+		}
+	}
+
+	// 2. CreateTable on-chain with SHA-256 pre-play commitment.
 	modeInt := ModeToInt(req.Mode)
-	tableID, commit, createTx, err := e.chain.CreateTableWithCommit(
+	createdTableID, commit, createTx, err := e.chain.CreateTableWithCommit(
 		ctx, modeInt, seatAddrs, agentIDs, modelLabels, sources,
 		func(tid int) string {
 			return ComputeCommitment(tid, modeInt, imposterSeat, scenario.Secret, hintOrAlt, forbiddenCSV, personalitiesCSV, salt)
 		},
 	)
 	if err != nil {
-		return nil, abortMatch("CreateTable failed: " + err.Error())
+		return nil, abortMatch("CreateTable", err)
 	}
+	tableID = createdTableID
+	recordTx(createTx)
 	if e.store != nil {
 		_ = e.store.UpdateMatchTableID(ctx, req.MatchID, tableID)
 	}
@@ -368,7 +424,7 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 		for s := 0; s < 4; s++ {
 			qMove, fbReason, err := e.askWithRetry(ctx, checkCallCap, makeView(s, r, -1, ""))
 			if err != nil {
-				return nil, abortMatch(err.Error())
+				return nil, abortMatch("LLM", err)
 			}
 			if fbReason != "" {
 				emit("fallback", map[string]any{"seat": s, "reason": fbReason})
@@ -384,8 +440,9 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 			})
 			txRes, err := e.chain.Ask(ctx, seats[s].KeyRole, tableID, qMove.Target, qMove.Text)
 			if err != nil {
-				return nil, abortMatch(fmt.Sprintf("Ask R%d S%d failed: %v", r, s, err))
+				return nil, abortMatch(fmt.Sprintf("Ask (Round %d)", r), fmt.Errorf("Ask R%d S%d: %w", r, s, err))
 			}
+			recordTx(txRes)
 			emit("chain_tx", map[string]any{"kind": "ask", "seat": s, "hash": txRes.Hash, "status": "confirmed"})
 			transcript = append(transcript, PublicMessage{Kind: "question", Round: r, From: s, To: qMove.Target, Text: qMove.Text})
 
@@ -393,7 +450,7 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 			target := qMove.Target
 			aMove, fbReason, err := e.answerWithRetry(ctx, checkCallCap, makeView(target, r, s, qMove.Text))
 			if err != nil {
-				return nil, abortMatch(err.Error())
+				return nil, abortMatch("LLM", err)
 			}
 			if fbReason != "" {
 				emit("fallback", map[string]any{"seat": target, "reason": fbReason})
@@ -409,8 +466,9 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 			})
 			txRes, err = e.chain.Answer(ctx, seats[target].KeyRole, tableID, aMove.Text)
 			if err != nil {
-				return nil, abortMatch(fmt.Sprintf("Answer R%d S%d failed: %v", r, target, err))
+				return nil, abortMatch(fmt.Sprintf("Answer (Round %d)", r), fmt.Errorf("Answer R%d S%d: %w", r, target, err))
 			}
+			recordTx(txRes)
 			emit("chain_tx", map[string]any{"kind": "answer", "seat": target, "hash": txRes.Hash, "status": "confirmed"})
 			transcript = append(transcript, PublicMessage{Kind: "answer", Round: r, From: target, To: s, Text: aMove.Text})
 		}
@@ -424,7 +482,7 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 			s := (startSeat + turn) % 4
 			dMove, fbReason, err := e.discussWithRetry(ctx, checkCallCap, makeView(s, r, -1, ""))
 			if err != nil {
-				return nil, abortMatch(err.Error())
+				return nil, abortMatch("LLM", err)
 			}
 			if fbReason != "" {
 				emit("fallback", map[string]any{"seat": s, "reason": fbReason})
@@ -439,8 +497,9 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 			})
 			txRes, err := e.chain.Say(ctx, seats[s].KeyRole, tableID, dMove.Text)
 			if err != nil {
-				return nil, abortMatch(fmt.Sprintf("Say R%d S%d failed: %v", r, s, err))
+				return nil, abortMatch(fmt.Sprintf("Discussion (Round %d)", r), fmt.Errorf("Say R%d S%d: %w", r, s, err))
 			}
+			recordTx(txRes)
 			emit("chain_tx", map[string]any{"kind": "say", "seat": s, "hash": txRes.Hash, "status": "confirmed"})
 			transcript = append(transcript, PublicMessage{Kind: "discuss", Round: r, From: s, To: -1, Text: dMove.Text})
 		}
@@ -473,7 +532,7 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 		}
 		wg.Wait()
 		if pollErr != nil {
-			return nil, abortMatch(pollErr.Error())
+			return nil, abortMatch("LLM", pollErr)
 		}
 
 		pollList := make([]map[string]any, 4)
@@ -512,12 +571,13 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 					txErrMu.Unlock()
 					return
 				}
+				recordTx(txRes)
 				emit("chain_tx", map[string]any{"kind": "poll", "seat": s, "hash": txRes.Hash, "status": "confirmed"})
 			}()
 		}
 		wg.Wait()
 		if txErr != nil {
-			return nil, abortMatch(txErr.Error())
+			return nil, abortMatch(fmt.Sprintf("Suspicion Poll (Round %d)", r), txErr)
 		}
 	}
 
@@ -549,7 +609,7 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 	}
 	wg.Wait()
 	if vErr != nil {
-		return nil, abortMatch(vErr.Error())
+		return nil, abortMatch("LLM", vErr)
 	}
 
 	var votes [4]int
@@ -583,6 +643,7 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 				voteTxMu.Unlock()
 				return
 			}
+			recordTx(txRes)
 			voteTxMu.Lock()
 			txHashes[fmt.Sprintf("voteSeat%d", s)] = txRes.Hash
 			voteTxMu.Unlock()
@@ -591,15 +652,16 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 	}
 	wg.Wait()
 	if voteTxErr != nil {
-		return nil, abortMatch(voteTxErr.Error())
+		return nil, abortMatch("Voting", voteTxErr)
 	}
 
 	// 5. Reveal & Settlement on-chain.
 	emit("phase_changed", map[string]any{"phase": "reveal"})
 	revealTx, err := e.chain.Reveal(ctx, tableID, imposterSeat, scenario.Secret, forbiddenCSV, personalitiesCSV, hintOrAlt, salt)
 	if err != nil {
-		return nil, abortMatch("Reveal failed: " + err.Error())
+		return nil, abortMatch("Reveal", err)
 	}
+	recordTx(revealTx)
 	txHashes["reveal"] = revealTx.Hash
 	emit("chain_tx", map[string]any{"kind": "reveal", "hash": revealTx.Hash, "status": "confirmed"})
 
@@ -650,6 +712,8 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 		Salt:         salt,
 		TableURL:     tableURL,
 		ExplorerURL:  explorerURL,
+		TxCount:      int(txCount.Load()),
+		TotalGasUsed: totalGasUsed.Load(),
 		Events:       events,
 	}, nil
 }
@@ -670,8 +734,23 @@ func (e *Engine) askWithRetry(ctx context.Context, capFn func() error, v SeatVie
 					Text:    txt,
 				}, "", nil
 			}
+			e.logger.Warn("llm turn output invalid",
+				"kind", "ask",
+				"match_id", v.MatchID,
+				"seat", v.SeatIdx,
+				"model", v.Seats[v.SeatIdx].ModelSlug,
+				"attempt", attempt+1,
+			)
 			retryHint = fmt.Sprintf("Previous output was invalid. Return JSON {\"thought\":\"...\",\"target\":<0-3, not %d>,\"text\":\"<=200 chars, non-empty\"}.", v.SeatIdx)
 		} else {
+			e.logger.Warn("llm turn attempt failed",
+				"kind", "ask",
+				"match_id", v.MatchID,
+				"seat", v.SeatIdx,
+				"model", v.Seats[v.SeatIdx].ModelSlug,
+				"attempt", attempt+1,
+				"err", err,
+			)
 			retryHint = "Previous output failed to parse. Return strict JSON only with keys thought, target, text."
 		}
 	}
@@ -697,8 +776,23 @@ func (e *Engine) answerWithRetry(ctx context.Context, capFn func() error, v Seat
 					Text:    txt,
 				}, "", nil
 			}
+			e.logger.Warn("llm turn output invalid",
+				"kind", "answer",
+				"match_id", v.MatchID,
+				"seat", v.SeatIdx,
+				"model", v.Seats[v.SeatIdx].ModelSlug,
+				"attempt", attempt+1,
+			)
 			retryHint = "Previous answer text was empty. Return JSON {\"thought\":\"...\",\"text\":\"<=200 chars, non-empty\"}."
 		} else {
+			e.logger.Warn("llm turn attempt failed",
+				"kind", "answer",
+				"match_id", v.MatchID,
+				"seat", v.SeatIdx,
+				"model", v.Seats[v.SeatIdx].ModelSlug,
+				"attempt", attempt+1,
+				"err", err,
+			)
 			retryHint = "Previous output failed to parse. Return strict JSON only with keys thought, text."
 		}
 	}
@@ -720,8 +814,23 @@ func (e *Engine) discussWithRetry(ctx context.Context, capFn func() error, v Sea
 					Text:    txt,
 				}, "", nil
 			}
+			e.logger.Warn("llm turn output invalid",
+				"kind", "discuss",
+				"match_id", v.MatchID,
+				"seat", v.SeatIdx,
+				"model", v.Seats[v.SeatIdx].ModelSlug,
+				"attempt", attempt+1,
+			)
 			retryHint = "Previous discussion text was empty. Return JSON {\"thought\":\"...\",\"text\":\"<=200 chars, non-empty\"}."
 		} else {
+			e.logger.Warn("llm turn attempt failed",
+				"kind", "discuss",
+				"match_id", v.MatchID,
+				"seat", v.SeatIdx,
+				"model", v.Seats[v.SeatIdx].ModelSlug,
+				"attempt", attempt+1,
+				"err", err,
+			)
 			retryHint = "Previous output failed to parse. Return strict JSON only with keys thought, text."
 		}
 	}
@@ -743,8 +852,23 @@ func (e *Engine) pollWithRetry(ctx context.Context, capFn func() error, v SeatVi
 					Confidence: m.Confidence,
 				}, "", nil
 			}
+			e.logger.Warn("llm turn output invalid",
+				"kind", "poll",
+				"match_id", v.MatchID,
+				"seat", v.SeatIdx,
+				"model", v.Seats[v.SeatIdx].ModelSlug,
+				"attempt", attempt+1,
+			)
 			retryHint = fmt.Sprintf("Return JSON {\"thought\":\"...\",\"suspect\":<0-3, not %d>,\"confidence\":<1-5>}.", v.SeatIdx)
 		} else {
+			e.logger.Warn("llm turn attempt failed",
+				"kind", "poll",
+				"match_id", v.MatchID,
+				"seat", v.SeatIdx,
+				"model", v.Seats[v.SeatIdx].ModelSlug,
+				"attempt", attempt+1,
+				"err", err,
+			)
 			retryHint = "Previous output failed to parse. Return strict JSON only with keys thought, suspect, confidence."
 		}
 	}
@@ -769,8 +893,23 @@ func (e *Engine) voteWithRetry(ctx context.Context, capFn func() error, v SeatVi
 					Suspect: m.Suspect,
 				}, "", nil
 			}
+			e.logger.Warn("llm turn output invalid",
+				"kind", "vote",
+				"match_id", v.MatchID,
+				"seat", v.SeatIdx,
+				"model", v.Seats[v.SeatIdx].ModelSlug,
+				"attempt", attempt+1,
+			)
 			retryHint = fmt.Sprintf("Return JSON {\"thought\":\"...\",\"suspect\":<0-3, not %d>}.", v.SeatIdx)
 		} else {
+			e.logger.Warn("llm turn attempt failed",
+				"kind", "vote",
+				"match_id", v.MatchID,
+				"seat", v.SeatIdx,
+				"model", v.Seats[v.SeatIdx].ModelSlug,
+				"attempt", attempt+1,
+				"err", err,
+			)
 			retryHint = "Previous output failed to parse. Return strict JSON only with keys thought, suspect."
 		}
 	}
@@ -909,4 +1048,62 @@ func randomHex(numBytes int) string {
 	b := make([]byte, numBytes)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// FriendlyAbortReason converts internal chain/engine errors into plain-English user messages.
+// Raw technical details (RPC URLs, deadlines, Go error chains) are logged on the server only.
+func FriendlyAbortReason(step, chainID string, err error) string {
+	if strings.TrimSpace(chainID) == "" {
+		chainID = "Gno.land"
+	}
+	lower := ""
+	if err != nil {
+		lower = strings.ToLower(err.Error())
+	}
+
+	if errors.Is(err, context.Canceled) {
+		return "Match ended early by the table host."
+	}
+	if strings.Contains(lower, "wall-clock") || (step == "LLM" && errors.Is(err, context.DeadlineExceeded)) {
+		return "This match ran past its time limit and was closed. Partial transcript archived."
+	}
+	if strings.Contains(lower, "max llm calls") {
+		return "This match reached the turn limit and was closed cleanly."
+	}
+	if strings.Contains(lower, "insufficient coins") ||
+		strings.Contains(lower, "insufficient funds") ||
+		strings.Contains(lower, "lockstoragedeposit") {
+		return fmt.Sprintf("Could not open the table because the %s house wallet needs more GNOT to cover the on-chain storage deposit. Please try again after the tavern wallet is refilled.", chainID)
+	}
+	if strings.Contains(lower, "out of gas") {
+		if step == "Reveal" {
+			return fmt.Sprintf("Could not finalize the reveal on %s due to transaction gas limits. The partial match has been archived.", chainID)
+		}
+		return fmt.Sprintf("A transaction on %s ran out of gas during %s. The partial match has been archived.", chainID, friendlyStepLabel(step))
+	}
+	if strings.Contains(lower, "step deadline expired") {
+		return fmt.Sprintf("The on-chain turn timer on %s expired while waiting for the network. The partial match has been archived.", chainID)
+	}
+
+	switch step {
+	case "CreateTable":
+		return fmt.Sprintf("Could not open the table on %s after several retries because the network was busy. Please try dealing again shortly.", chainID)
+	case "Reveal":
+		return fmt.Sprintf("Could not finalize the reveal on %s after several retries. The partial match has been archived.", chainID)
+	case "LLM":
+		return "One of the AI models could not complete its turn in time. The partial match has been archived."
+	default:
+		if step != "" {
+			return fmt.Sprintf("Lost connection to %s during %s after several retries. The partial match has been archived.", chainID, friendlyStepLabel(step))
+		}
+		return fmt.Sprintf("The table had to close early due to a temporary %s or server issue. Please try dealing again.", chainID)
+	}
+}
+
+func friendlyStepLabel(step string) string {
+	s := strings.TrimSpace(step)
+	if s == "" {
+		return "the match"
+	}
+	return s
 }

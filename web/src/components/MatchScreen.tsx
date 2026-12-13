@@ -4,14 +4,17 @@ import { TavernScene } from './TavernScene';
 import { RevealOverlay } from './RevealOverlay';
 import { DEFAULT_NARRATOR_LINES } from '../data/content';
 import { reduceMatchEvents } from '../engine/matchReducer';
-import { abortLiveMatch, subscribeMatchSSE } from '../engine/api';
+import { abortLiveMatch, formatFriendlyAbortReason, subscribeMatchSSE } from '../engine/api';
 import { tavernAudio } from '../engine/sound';
-import type { MatchEvent } from '../engine/types';
+import type { MatchEvent, MatchMode, MatchStatus } from '../engine/types';
 
 interface MatchScreenProps {
   title: string;
   allEvents: MatchEvent[];
   liveMatchId?: string;
+  modeInitial?: MatchMode;
+  replayStatus?: MatchStatus;
+  replayAbortReason?: string;
   narratorCatalog?: Record<string, string[]>;
   realmUrl: string;
   explorerBaseUrl: string;
@@ -20,6 +23,7 @@ interface MatchScreenProps {
   onBackHome: () => void;
   onRematch: () => void;
   onMatchSettled?: () => void;
+  onMatchAborted?: () => void;
 }
 
 type TranscriptFilter = 'all' | 'question' | 'discussion' | 'thought' | 'poll_chain';
@@ -28,6 +32,9 @@ export function MatchScreen({
   title,
   allEvents,
   liveMatchId,
+  modeInitial = 'knowing',
+  replayStatus,
+  replayAbortReason,
   narratorCatalog = DEFAULT_NARRATOR_LINES,
   realmUrl,
   explorerBaseUrl,
@@ -36,12 +43,14 @@ export function MatchScreen({
   onBackHome,
   onRematch,
   onMatchSettled,
+  onMatchAborted,
 }: MatchScreenProps) {
   const [liveEvents, setLiveEvents] = useState<MatchEvent[]>([]);
   const [liveEnded, setLiveEnded] = useState(false);
   const [streamError, setStreamError] = useState(false);
   const [replayingLive, setReplayingLive] = useState(false);
   const [aborting, setAborting] = useState(false);
+  const [abortedDismissed, setAbortedDismissed] = useState(false);
 
   const [visibleCount, setVisibleCount] = useState(1);
   const [speed, setSpeed] = useState<1 | 2 | 4>(1);
@@ -54,11 +63,15 @@ export function MatchScreen({
   const prevPhaseRef = useRef('');
   const prevLastSeqRef = useRef(0);
   const settledNotifiedRef = useRef(false);
+  const abortedNotifiedRef = useRef(false);
   const onSettledRef = useRef(onMatchSettled);
   onSettledRef.current = onMatchSettled;
+  const onAbortedRef = useRef(onMatchAborted);
+  onAbortedRef.current = onMatchAborted;
 
   const isLiveStream = Boolean(liveMatchId) && !replayingLive;
   const sourceEvents = liveMatchId ? liveEvents : allEvents;
+  const isAbortedArchive = !isLiveStream && replayStatus === 'aborted';
 
   useEffect(() => {
     if (!liveMatchId) return;
@@ -67,7 +80,10 @@ export function MatchScreen({
     setStreamError(false);
     setReplayingLive(false);
     setAborting(false);
+    setAbortedDismissed(false);
+    setDetective(detectiveInitial);
     settledNotifiedRef.current = false;
+    abortedNotifiedRef.current = false;
     prevPhaseRef.current = '';
     prevLastSeqRef.current = 0;
 
@@ -82,6 +98,10 @@ export function MatchScreen({
           settledNotifiedRef.current = true;
           onSettledRef.current?.();
         }
+        if (ev.type === 'aborted' && !abortedNotifiedRef.current) {
+          abortedNotifiedRef.current = true;
+          onAbortedRef.current?.();
+        }
       },
       onComplete: () => {
         setLiveEnded(true);
@@ -92,12 +112,13 @@ export function MatchScreen({
       },
     });
     return unsubscribe;
-  }, [liveMatchId]);
+  }, [liveMatchId, detectiveInitial]);
 
   useEffect(() => {
     if (isLiveStream) return;
     setVisibleCount(Math.min(sourceEvents.length, 3));
     setPaused(false);
+    setAbortedDismissed(false);
     setDetective(detectiveInitial);
     prevPhaseRef.current = '';
     prevLastSeqRef.current = 0;
@@ -123,8 +144,8 @@ export function MatchScreen({
   );
 
   const view = useMemo(
-    () => reduceMatchEvents(visibleEvents, detective, narratorCatalog),
-    [visibleEvents, detective, narratorCatalog],
+    () => reduceMatchEvents(visibleEvents, detective, narratorCatalog, modeInitial),
+    [visibleEvents, detective, narratorCatalog, modeInitial],
   );
 
   // Trigger CC0 Kenney audio cues on phase changes, card deals, question scrolls, and polls
@@ -215,7 +236,15 @@ export function MatchScreen({
             <span className="match-submeta">
               {isLiveStream ? (
                 <>
-                  LIVE ON-CHAIN | {view.phaseBanner} | {view.chainTxs.length} txs
+                  LIVE ON-CHAIN |{' '}
+                  {view.chainStatus && view.chainStatus.state !== 'confirmed'
+                    ? view.chainStatus.message
+                    : view.phaseBanner}{' '}
+                  | {view.chainTxs.length} txs
+                </>
+              ) : isAbortedArchive || view.phase === 'aborted' ? (
+                <>
+                  ABORTED ARCHIVE | {view.phaseBanner} | {progressPct}%
                 </>
               ) : (
                 <>
@@ -256,7 +285,7 @@ export function MatchScreen({
                   className="btn-tavern-small btn-jump-reveal"
                   onClick={handleSkipToReveal}
                 >
-                  Jump to Reveal
+                  {isAbortedArchive ? 'Jump to End' : 'Jump to Reveal'}
                 </button>
               )}
             </>
@@ -276,10 +305,10 @@ export function MatchScreen({
           <button
             type="button"
             className={`btn-tavern-small ${detective ? 'btn-detective-on' : ''}`}
-            disabled={isLiveStream && detectiveInitial && !view.reveal}
+            disabled={isLiveStream && detectiveInitial && !view.reveal && !view.abortedReason}
             onClick={() => setDetective((d) => !d)}
             title={
-              isLiveStream && detectiveInitial && !view.reveal
+              isLiveStream && detectiveInitial && !view.reveal && !view.abortedReason
                 ? 'Server is withholding spoilers until reveal in Detective mode'
                 : 'Hide imposter mark and thoughts until reveal'
             }
@@ -316,39 +345,72 @@ export function MatchScreen({
         <section className="match-stage-col" aria-label="Tavern Table Scene">
           <TavernScene
             view={view}
+            chainId={chainId}
             speed={isLiveStream ? 1 : speed}
             paused={isLiveStream ? false : paused}
             detectiveMode={detective}
             bannerFlashKey={bannerFlashKey}
           />
 
-          {isLiveStream && view.seats.length === 0 && !view.abortedReason && !streamError && (
-            <div className="live-connecting-banner" role="status">
-              <strong>Dealing on {chainId}...</strong>
-              <span>Shuffling 4 random personalities and locking SHA-256 commitment on Gno.land.</span>
-            </div>
-          )}
-
           {isLiveStream && view.seats.length === 0 && streamError && !view.abortedReason && (
             <div className="live-aborted-banner" role="alert">
+              <span className="aborted-banner-badge">CONNECTION CLOSED</span>
               <strong>Live stream disconnected</strong>
               <span>The live match event stream closed before seats were dealt.</span>
               <div className="aborted-actions">
-                <button type="button" className="btn-tavern-primary" onClick={onBackHome}>
+                <button type="button" className="btn-tavern-primary" onClick={onRematch}>
+                  Deal Again
+                </button>
+                <button type="button" className="btn-tavern-secondary" onClick={onBackHome}>
                   Back to Tavern
                 </button>
               </div>
             </div>
           )}
 
-          {view.abortedReason && (
-            <div className="live-aborted-banner" role="alert">
-              <strong>Table closed early:</strong> {view.abortedReason}
-              <div className="aborted-actions">
-                <button type="button" className="btn-tavern-primary" onClick={onBackHome}>
-                  Back to Tavern
-                </button>
+          {(view.abortedReason || (isAbortedArchive && sourceEvents.length === 0)) &&
+            !abortedDismissed && (
+              <div className="live-aborted-banner" role="alert">
+                <span className="aborted-banner-badge">MATCH ABORTED</span>
+                <strong>Table closed early</strong>
+                <p className="aborted-reason-text">
+                  {view.abortedReason || formatFriendlyAbortReason(replayAbortReason)}
+                </p>
+                {isLiveStream && (
+                  <p className="aborted-footnote">
+                    Partial events are archived in Replays and this deal did not count against your
+                    hourly limit.
+                  </p>
+                )}
+                <div className="aborted-actions">
+                  <button type="button" className="btn-tavern-primary" onClick={onRematch}>
+                    Deal Again
+                  </button>
+                  <button type="button" className="btn-tavern-secondary" onClick={onBackHome}>
+                    Back to Tavern
+                  </button>
+                  {view.transcript.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn-tavern-small"
+                      onClick={() => setAbortedDismissed(true)}
+                    >
+                      Inspect Table
+                    </button>
+                  )}
+                </div>
               </div>
+            )}
+
+          {(view.abortedReason || isAbortedArchive) && abortedDismissed && (
+            <div className="replay-aborted-strip" role="status">
+              <span className="replay-status-badge replay-badge-aborted">ABORTED</span>
+              <span className="replay-aborted-strip-text">
+                {view.abortedReason || formatFriendlyAbortReason(replayAbortReason)}
+              </span>
+              <button type="button" className="btn-tavern-small" onClick={onBackHome}>
+                Back to Tavern
+              </button>
             </div>
           )}
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -64,30 +65,101 @@ func (p *liveChainProxy) unavailableErr() error {
 	return fmt.Errorf("gno chain (%s) RPC is currently unreachable; retrying live connection in the background", p.cfg.GnoChainID)
 }
 
-// probeRPC verifies live RPC reachability with strict context timeout so an unresponsive
-// public endpoint never hangs startup or shutdown inside the underlying RPC client.
-func (p *liveChainProxy) probeRPC(ctx context.Context) error {
-	const statusReqBody = `{"jsonrpc":"2.0","id":1,"method":"status","params":[]}`
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.GnoRPCURL, bytes.NewBufferString(statusReqBody))
+const backgroundProbeTimeout = 20 * time.Second
+
+// probeRPC verifies live RPC reachability for rpcURL via GET /status with strict context timeout,
+// checking HTTP 200, non-empty JSON body without JSON-RPC errors, and exact chain ID match.
+func (p *liveChainProxy) probeRPC(ctx context.Context, rpcURL string) error {
+	statusURL := strings.TrimRight(strings.TrimSpace(rpcURL), "/") + "/status"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, statusURL, nil)
 	if err != nil {
 		return fmt.Errorf("build rpc probe request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
 	resp, err := p.httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("rpc status probe failed: %w", err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return fmt.Errorf("read rpc status probe body: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("rpc status probe returned HTTP %d", resp.StatusCode)
+	}
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return fmt.Errorf("rpc status probe returned empty body")
+	}
+
+	var rpcEnv struct {
+		Error  json.RawMessage `json:"error"`
+		Result struct {
+			NodeInfo struct {
+				Network string `json:"network"`
+			} `json:"node_info"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(trimmed, &rpcEnv); err != nil {
+		return fmt.Errorf("rpc status probe returned invalid json: %w", err)
+	}
+	errTrim := bytes.TrimSpace(rpcEnv.Error)
+	if len(errTrim) > 0 && !bytes.Equal(errTrim, []byte("null")) {
+		return fmt.Errorf("rpc status probe returned rpc error: %s", string(errTrim))
+	}
+	network := strings.TrimSpace(rpcEnv.Result.NodeInfo.Network)
+	if network == "" {
+		return fmt.Errorf("rpc status probe missing result.node_info.network")
+	}
+	if p.cfg.GnoChainID != "" && network != p.cfg.GnoChainID {
+		return fmt.Errorf("rpc chain ID mismatch: expected %q, got %q", p.cfg.GnoChainID, network)
 	}
 	return nil
 }
 
+// findHealthyRPC probes [GnoRPCURL, ...GnoRPCFallbackURLs] in order and returns the first
+// endpoint whose GET /status succeeds and matches cfg.GnoChainID.
+func (p *liveChainProxy) findHealthyRPC(ctx context.Context, perEndpointTimeout time.Duration) (string, error) {
+	endpoints := p.cfg.GnoRPCEndpoints()
+	if len(endpoints) == 0 {
+		return "", fmt.Errorf("no GNO RPC endpoints configured")
+	}
+	var lastErr error
+	for idx, ep := range endpoints {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		probeCtx, probeCancel := context.WithTimeout(ctx, perEndpointTimeout)
+		err := p.probeRPC(probeCtx, ep)
+		probeCancel()
+		if err == nil {
+			if idx > 0 {
+				p.logger.Warn("primary gno RPC unhealthy; selected fallback RPC endpoint",
+					"chain_id", p.cfg.GnoChainID,
+					"primary_rpc", endpoints[0],
+					"selected_rpc", ep,
+				)
+			}
+			return ep, nil
+		}
+		lastErr = fmt.Errorf("%s: %w", ep, err)
+		if idx+1 < len(endpoints) {
+			p.logger.Warn("gno RPC probe failed; trying next fallback endpoint",
+				"chain_id", p.cfg.GnoChainID,
+				"failed_rpc", ep,
+				"next_rpc", endpoints[idx+1],
+				"err", err,
+			)
+		}
+	}
+	return "", lastErr
+}
+
 // StartConnect attempts an initial live chain connection, waiting at most startupWait
-// before returning so the HTTP server stays available. If the RPC is unreachable, it
-// continues retrying every retryInterval in the background until connected or ctx is canceled.
+// before returning so the HTTP server stays available. If all RPCs are unreachable, it
+// continues retrying every retryInterval in the background (with a 20s probe timeout)
+// until connected or ctx is canceled.
 func (p *liveChainProxy) StartConnect(ctx context.Context, startupWait, retryInterval time.Duration) {
 	if startupWait <= 0 {
 		startupWait = 8 * time.Second
@@ -107,19 +179,35 @@ func (p *liveChainProxy) StartConnect(ctx context.Context, startupWait, retryInt
 				return
 			}
 
-			probeCtx, probeCancel := context.WithTimeout(ctx, startupWait)
-			err := p.probeRPC(probeCtx)
-			probeCancel()
+			probeTimeout := backgroundProbeTimeout
+			if first {
+				probeTimeout = startupWait
+				if len(p.cfg.GnoRPCEndpoints()) > 1 && startupWait >= 2*time.Second {
+					// Give primary half of startupWait (at least 2s) so a healthy fallback can
+					// be promoted quickly when primary is hanging.
+					half := startupWait / 2
+					if half < 2*time.Second {
+						half = 2 * time.Second
+					}
+					probeTimeout = half
+				}
+			}
+
+			healthyURL, err := p.findHealthyRPC(ctx, probeTimeout)
 
 			var c *chain.Client
 			if err == nil {
-				initCtx, initCancel := context.WithTimeout(ctx, 20*time.Second)
-				c, err = chain.NewClient(initCtx, p.cfg, p.logger)
+				initCtx, initCancel := context.WithTimeout(ctx, 45*time.Second)
+				c, err = chain.NewClientWithInitialRPC(initCtx, p.cfg, healthyURL, p.logger)
 				initCancel()
 			}
 			if err == nil && c != nil {
 				p.set(c)
-				p.logger.Info("live gno chain client connected", "chain_id", p.cfg.GnoChainID, "realm", p.cfg.GnoRealmPath)
+				p.logger.Info("live gno chain client connected",
+					"chain_id", p.cfg.GnoChainID,
+					"realm", p.cfg.GnoRealmPath,
+					"rpc_url", c.ActiveRPCURL(),
+				)
 				if first {
 					close(firstDone)
 				}
@@ -134,7 +222,7 @@ func (p *liveChainProxy) StartConnect(ctx context.Context, startupWait, retryInt
 
 			p.logger.Warn("live gno chain RPC unreachable; retrying in background",
 				"chain_id", p.cfg.GnoChainID,
-				"rpc_url", p.cfg.GnoRPCURL,
+				"rpc_endpoints", p.cfg.GnoRPCEndpoints(),
 				"retry_in", retryInterval.String(),
 				"err", err,
 			)
@@ -160,7 +248,7 @@ func (p *liveChainProxy) StartConnect(ctx context.Context, startupWait, retryInt
 	case <-timer.C:
 		p.logger.Warn("initial live gno chain connection timed out; starting HTTP server with chainReady=false while retrying in background",
 			"chain_id", p.cfg.GnoChainID,
-			"rpc_url", p.cfg.GnoRPCURL,
+			"rpc_endpoints", p.cfg.GnoRPCEndpoints(),
 			"startup_wait", startupWait.String(),
 		)
 	case <-ctx.Done():
@@ -280,4 +368,11 @@ func (p *liveChainProxy) AbortStale(ctx context.Context, tableID int) (chain.TxR
 		return c.AbortStale(ctx, tableID)
 	}
 	return chain.TxResult{}, p.unavailableErr()
+}
+
+func (p *liveChainProxy) CheckMatchFunding(ctx context.Context) error {
+	if c := p.get(); c != nil {
+		return c.CheckMatchFunding(ctx)
+	}
+	return p.unavailableErr()
 }

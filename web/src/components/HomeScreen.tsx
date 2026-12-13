@@ -8,6 +8,7 @@ import {
   REALM_URL,
 } from '../data/content';
 import {
+  isFinishedReplayStatus,
   testBYOKConnection,
   type ApiLeaderboardData,
   type ApiReplaySummary,
@@ -500,10 +501,49 @@ export function HomeScreen({
   onOpenSettings,
   onRefreshStatus,
 }: HomeScreenProps) {
-  const playedTopLiars = useMemo(
-    () => (apiLeaderboard?.bestLiar ?? []).filter((entry) => entry.games > 0).slice(0, 5),
-    [apiLeaderboard],
-  );
+  const featuredReplays = useMemo(() => {
+    const settled = apiReplays.filter((rep) => isFinishedReplayStatus(rep.status));
+    return [...settled].sort((a, b) => {
+      if (a.featured !== b.featured) return a.featured ? -1 : 1;
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
+  }, [apiReplays]);
+
+  const chalkboardPreview = useMemo(() => {
+    const bestLiars = (apiLeaderboard?.bestLiar ?? []).filter((entry) => entry.games > 0).slice(0, 5);
+    if (bestLiars.length > 0) {
+      return {
+        heading: 'Tavern Chalkboard (Top Liars)',
+        emptyCategory: 'Best Liar',
+        rows: bestLiars,
+      };
+    }
+    const sharpest = (apiLeaderboard?.sharpestNose ?? [])
+      .filter((entry) => entry.games > 0)
+      .slice(0, 5);
+    if (sharpest.length > 0) {
+      return {
+        heading: 'Tavern Chalkboard (Sharpest Nose)',
+        emptyCategory: 'Sharpest Nose',
+        rows: sharpest,
+      };
+    }
+    const survivors = (apiLeaderboard?.accidentalSurvivor ?? [])
+      .filter((entry) => entry.games > 0)
+      .slice(0, 5);
+    if (survivors.length > 0) {
+      return {
+        heading: 'Tavern Chalkboard (Chaos Survivors)',
+        emptyCategory: 'Chaos Survivor',
+        rows: survivors,
+      };
+    }
+    return {
+      heading: 'Tavern Chalkboard (Top Liars)',
+      emptyCategory: 'Best Liar',
+      rows: [],
+    };
+  }, [apiLeaderboard]);
   const realmUrl = appConfig?.realmUrl || REALM_URL;
   const chainId = appConfig?.chainId || ONYX_CHAIN_ID;
   const cast = personalities.length === 8 ? personalities : PERSONALITIES;
@@ -537,7 +577,8 @@ export function HomeScreen({
   }, [seats]);
 
   const canDeal = !seatValidationError && !isDealing;
-  const suggestedReplayId = dealBlocked?.replaySuggestion || apiReplays[0]?.matchId || '';
+  // Only show a "Watch Replay" CTA when the server explicitly returned a non-empty replaySuggestion
+  const suggestedReplayId = (dealBlocked?.replaySuggestion || '').trim();
 
   return (
     <div className="home-screen">
@@ -713,7 +754,7 @@ export function HomeScreen({
                   className="btn-tavern-small"
                   onClick={() => onWatchApiReplay(suggestedReplayId, detective)}
                 >
-                  Watch Live Replay
+                  Watch Replay
                 </button>
               )}
             </div>
@@ -827,13 +868,13 @@ export function HomeScreen({
             </div>
           )}
 
-          {loadingInitial && apiReplays.length === 0 ? (
+          {loadingInitial && featuredReplays.length === 0 ? (
             <div className="tavern-empty-state tavern-empty-compact" role="status">
               <p className="empty-state-copy">Loading live matches from {chainId}...</p>
             </div>
-          ) : apiReplays.length === 0 ? (
+          ) : featuredReplays.length === 0 ? (
             <div className="tavern-empty-state tavern-empty-compact">
-              <strong className="empty-state-title">No live matches recorded yet</strong>
+              <strong className="empty-state-title">No settled live matches yet</strong>
               <p className="empty-state-copy">
                 Deal a live table above to archive the first on-chain match on {chainId} for
                 1x/2x/4x and Detective playback.
@@ -841,7 +882,7 @@ export function HomeScreen({
             </div>
           ) : (
             <div className="recent-list">
-              {apiReplays.slice(0, 4).map((rep) => (
+              {featuredReplays.slice(0, 4).map((rep) => (
                 <article key={rep.matchId} className="recent-card">
                   <div className="recent-card-meta">
                     <span className={`mode-chip mode-chip-${rep.mode}`}>
@@ -849,7 +890,12 @@ export function HomeScreen({
                     </span>
                     <strong className="recent-card-title">
                       On-Chain Table #{rep.tableId} (
-                      {rep.winner === 'insiders' ? 'Insiders Won' : 'Imposter Won'})
+                      {rep.winner === 'insiders'
+                        ? 'Insiders Won'
+                        : rep.accused === -1
+                          ? 'Tie - Imposter Survived'
+                          : 'Imposter Won'}
+                      )
                     </strong>
                     <p className="recent-card-sub">
                       Settled on {rep.chainId} - replay all turns at 1x/2x/4x speed.
@@ -880,7 +926,7 @@ export function HomeScreen({
         <section className="chalkboard-panel deferred-section" aria-labelledby="chalk-preview-heading">
           <div className="panel-head-row">
             <h2 id="chalk-preview-heading" className="panel-title chalk-heading">
-              Tavern Chalkboard (Top Liars)
+              {chalkboardPreview.heading}
             </h2>
             <button
               type="button"
@@ -895,16 +941,17 @@ export function HomeScreen({
             <div className="chalk-empty-state chalk-empty-compact" role="status">
               <p className="chalk-empty-copy">Syncing live scores from {chainId}...</p>
             </div>
-          ) : playedTopLiars.length === 0 ? (
+          ) : chalkboardPreview.rows.length === 0 ? (
             <div className="chalk-empty-state chalk-empty-compact">
               <p className="chalk-empty-title">No live scores yet</p>
               <p className="chalk-empty-copy">
-                Settle a live match to record the first Best Liar stats on {chainId}.
+                Settle a live match to record the first {chalkboardPreview.emptyCategory} stats on{' '}
+                {chainId}.
               </p>
             </div>
           ) : (
             <ul className="chalk-preview-list">
-              {playedTopLiars.map((entry, idx) => {
+              {chalkboardPreview.rows.map((entry, idx) => {
                 const unranked = entry.games < 5;
                 return (
                   <li
@@ -913,7 +960,7 @@ export function HomeScreen({
                     title={
                       unranked
                         ? `${entry.games} games; needs 5 to rank`
-                        : `${entry.games} games played as imposter`
+                        : `${entry.games} games played`
                     }
                   >
                     <span className="chalk-rank">{unranked ? '-' : `#${idx + 1}`}</span>

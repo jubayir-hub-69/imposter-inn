@@ -6,6 +6,7 @@ import type {
   LeaderboardEntry,
   MatchEvent,
   MatchMode,
+  MatchStatus,
   PersonalityLeaderboardEntry,
   PersonalityMeta,
   SeatSelection,
@@ -50,7 +51,8 @@ export interface ApiReplaySummary {
   tableId: number;
   mode: MatchMode;
   detective: boolean;
-  status: string;
+  status: MatchStatus;
+  abortReason?: string;
   winner: string;
   accused: number;
   imposterSeat: number;
@@ -60,6 +62,24 @@ export interface ApiReplaySummary {
   featured: boolean;
   createdAt: number;
   finishedAt: number;
+}
+
+export function isFinishedReplayStatus(status?: string): boolean {
+  return status === 'settled' || status === 'finished';
+}
+
+export function formatFriendlyAbortReason(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) {
+    return 'This match closed before finishing on chain. Partial events are archived in Replays.';
+  }
+  if (
+    /https?:\/\//i.test(trimmed) ||
+    /context deadline exceeded|dial tcp|i\/o timeout|goroutine\s+\d+|rpc\./i.test(trimmed)
+  ) {
+    return 'The Gno.land network took too long to respond and this table closed early. Please deal a new match.';
+  }
+  return trimmed;
 }
 
 export type CreateMatchResult =
@@ -102,6 +122,7 @@ const MATCH_EVENT_TYPES: MatchEvent['type'][] = [
   'reveal',
   'settled',
   'chain_tx',
+  'chain_status',
   'fallback',
   'aborted',
 ];
@@ -157,9 +178,11 @@ export async function fetchApiLeaderboard(): Promise<ApiLeaderboardData | null> 
 export async function fetchApiReplays(
   limit = 20,
   mode?: MatchMode,
+  status?: 'settled' | 'aborted' | 'all',
 ): Promise<ApiReplaySummary[] | null> {
   const params = new URLSearchParams({ limit: String(limit) });
   if (mode) params.set('mode', mode);
+  if (status) params.set('status', status);
   const data = await getJSON<{ replays: ApiReplaySummary[] }>(`/api/replays?${params.toString()}`);
   return data?.replays ?? null;
 }
@@ -273,11 +296,11 @@ export async function createLiveMatch(
         ok: false,
         rateLimited: true,
         reason:
-          typeof data.reason === 'string'
+          typeof data.reason === 'string' && data.reason.trim()
             ? data.reason
-            : 'Tavern tables are busy right now. Try again shortly or watch a live replay.',
+            : 'Tavern tables are busy right now. Please wait a bit before dealing again.',
         replaySuggestion:
-          typeof data.replaySuggestion === 'string' ? data.replaySuggestion : '',
+          typeof data.replaySuggestion === 'string' ? data.replaySuggestion.trim() : '',
       };
     }
     return {

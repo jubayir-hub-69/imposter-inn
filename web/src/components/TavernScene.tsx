@@ -243,6 +243,7 @@ function SeatCard({
 
 interface TavernSceneProps {
   view: MatchViewState;
+  chainId?: string;
   speed: number;
   paused: boolean;
   detectiveMode: boolean;
@@ -253,12 +254,19 @@ const SEAT_POSITIONS = ['seat-tl', 'seat-tr', 'seat-bl', 'seat-br'];
 
 export function TavernScene({
   view,
+  chainId,
   speed,
   paused,
   detectiveMode,
   bannerFlashKey,
 }: TavernSceneProps) {
   const showSpoilers = !detectiveMode || view.reveal !== null;
+  const secretWord = view.secretWord || view.roles?.secret || view.reveal?.secret || '';
+  const activeChainId = (view.chainId || chainId || 'onyx-1').toUpperCase();
+  const activeChainStatus =
+    view.chainStatus && view.chainStatus.state !== 'confirmed' && !view.abortedReason
+      ? view.chainStatus
+      : null;
 
   const pollMap = new Map<number, { targetName: string; confidence: number }>();
   if (view.latestPolls.length > 0) {
@@ -292,6 +300,27 @@ export function TavernScene({
         </span>
         <span className="phase-banner-title">{view.phaseBanner}</span>
       </div>
+
+      {/* Real-time chain sync/retry progress indicator (clears once confirmed) */}
+      {activeChainStatus && (
+        <div
+          className={`chain-status-bar chain-status-${activeChainStatus.state}`}
+          role="status"
+          aria-live="polite"
+        >
+          <span className="chain-status-dot" aria-hidden="true" />
+          <span className="chain-status-kind">
+            {activeChainStatus.state === 'retrying'
+              ? 'RETRYING'
+              : activeChainStatus.state === 'checking'
+                ? 'VERIFYING'
+                : activeChainStatus.state === 'failed'
+                  ? 'CHAIN ERROR'
+                  : 'ON-CHAIN'}
+          </span>
+          <span className="chain-status-msg">{activeChainStatus.message}</span>
+        </div>
+      )}
 
       {/* 4 animated characters seated around the detailed pixel-art round oak table */}
       <div className="tavern-table-arena">
@@ -328,18 +357,24 @@ export function TavernScene({
             />
 
             <div className="oak-table-center">
-              {showSpoilers && view.roles ? (
+              {showSpoilers && secretWord ? (
                 <div className="center-secret-card">
                   <span className="center-card-tag">SECRET WORD</span>
-                  <strong className="center-card-value">{view.roles.secret}</strong>
-                  {view.mode === 'knowing' && view.roles.hint && (
+                  <strong className="center-card-value">{secretWord}</strong>
+                  {view.mode === 'knowing' && view.roles?.hint && (
                     <span className="center-card-sub">Hint: {view.roles.hint}</span>
                   )}
-                  {view.mode === 'chaos' && view.roles.alt && (
+                  {view.mode === 'chaos' && view.roles?.alt && (
                     <span className="center-card-sub">Decoy: {view.roles.alt}</span>
                   )}
                 </div>
-              ) : (
+              ) : view.abortedReason || view.phase === 'aborted' ? (
+                <div className="center-secret-card center-secret-aborted">
+                  <span className="center-card-tag">TABLE CLOSED</span>
+                  <strong className="center-card-value">MATCH ABORTED</strong>
+                  <span className="center-card-sub">Ended before on-chain settlement</span>
+                </div>
+              ) : detectiveMode && view.reveal === null ? (
                 <div className="center-secret-card center-secret-hidden">
                   <img
                     src="/assets/card-back.webp"
@@ -351,7 +386,32 @@ export function TavernScene({
                   <div>
                     <span className="center-card-tag">DETECTIVE MODE</span>
                     <strong className="center-card-value">SECRET SEALED</strong>
-                    <span className="center-card-sub">Spot the liar before reveal!</span>
+                    <span className="center-card-sub">
+                      {activeChainStatus?.message || 'Spot the liar before reveal!'}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="center-secret-card center-secret-dealing">
+                  <img
+                    src="/assets/card-back.webp"
+                    alt=""
+                    width={28}
+                    height={42}
+                    className="sealed-card-thumb"
+                  />
+                  <div>
+                    <span className="center-card-tag">DEALING ON {activeChainId}</span>
+                    <strong className="center-card-value">
+                      {activeChainStatus?.state === 'retrying'
+                        ? 'RETRYING CHAIN...'
+                        : activeChainStatus?.state === 'checking'
+                          ? 'CHECKING CHAIN...'
+                          : 'SHUFFLING TABLE...'}
+                    </strong>
+                    <span className="center-card-sub">
+                      {activeChainStatus?.message || 'Locking commitment and dealing roles...'}
+                    </span>
                   </div>
                 </div>
               )}

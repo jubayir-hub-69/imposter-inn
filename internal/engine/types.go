@@ -171,6 +171,8 @@ type MatchOutcome struct {
 	Salt         string
 	TableURL     string
 	ExplorerURL  string
+	TxCount      int
+	TotalGasUsed int64
 	Events       []Event
 }
 

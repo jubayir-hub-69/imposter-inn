@@ -1,5 +1,7 @@
 import { DEFAULT_NARRATOR_LINES, personalityByIdOrFallback } from '../data/content';
+import { formatFriendlyAbortReason } from './api';
 import type {
+  ChainStatusPayload,
   ChainTxPayload,
   ExpressionState,
   MatchEvent,
@@ -73,6 +75,7 @@ export interface MatchViewState {
   phaseBanner: string;
   seats: SeatState[];
   roles: RolesPayload | null;
+  secretWord: string | null;
   activeSeat: number | null;
   activeSpeakerSeq: number;
   activeScroll: { from: number; to: number; seq: number } | null;
@@ -83,6 +86,7 @@ export interface MatchViewState {
   reveal: RevealPayload | null;
   settled: SettledPayload | null;
   abortedReason: string | null;
+  chainStatus: ChainStatusPayload | null;
   chainTxs: ChainTxPayload[];
   transcript: TranscriptItem[];
   narratorText: string;
@@ -140,10 +144,11 @@ export function reduceMatchEvents(
   events: MatchEvent[],
   detectiveOverride: boolean,
   narratorCatalog: Record<string, string[]> = DEFAULT_NARRATOR_LINES,
+  modeInitial: MatchMode = 'knowing',
 ): MatchViewState {
   const state: MatchViewState = {
     matchId: '',
-    mode: 'knowing',
+    mode: modeInitial,
     detective: detectiveOverride,
     realmPath: '',
     chainId: 'onyx-1',
@@ -153,6 +158,7 @@ export function reduceMatchEvents(
     phaseBanner: 'Dealing Personality Cards...',
     seats: [],
     roles: null,
+    secretWord: null,
     activeSeat: null,
     activeSpeakerSeq: 0,
     activeScroll: null,
@@ -163,6 +169,7 @@ export function reduceMatchEvents(
     reveal: null,
     settled: null,
     abortedReason: null,
+    chainStatus: null,
     chainTxs: [],
     transcript: [],
     narratorText: 'Pull up a stool. The personality deck is shuffling on the oak table.',
@@ -187,7 +194,7 @@ export function reduceMatchEvents(
       case 'match_created': {
         state.matchId = ev.payload.matchId;
         state.mode = ev.payload.mode;
-        state.detective = detectiveOverride || ev.payload.detective;
+        state.detective = detectiveOverride;
         state.realmPath = ev.payload.realmPath;
         state.chainId = ev.payload.chainId;
         state.tableId = ev.payload.tableId ?? null;
@@ -254,6 +261,7 @@ export function reduceMatchEvents(
       case 'roles': {
         if (!hideSpoilers) {
           state.roles = ev.payload;
+          state.secretWord = ev.payload.secret || null;
           const imp = state.seats[ev.payload.imposterSeat];
           if (imp) {
             imp.isImposter = true;
@@ -472,6 +480,7 @@ export function reduceMatchEvents(
         if (!state.roles && storedRoles) {
           state.roles = storedRoles;
         }
+        state.secretWord = ev.payload.secret || state.roles?.secret || null;
         const imp = state.seats[ev.payload.imposterSeat];
         if (imp) imp.isImposter = true;
         const leakers = Array.isArray(ev.payload.leakers) ? ev.payload.leakers : [];
@@ -498,6 +507,7 @@ export function reduceMatchEvents(
       case 'settled': {
         state.settled = ev.payload;
         state.phase = 'settled';
+        state.chainStatus = null;
         const impSeatIdx = state.reveal?.imposterSeat ?? -1;
         const impName = impSeatIdx >= 0 ? seatDisplayName(state.seats[impSeatIdx], impSeatIdx) : 'the imposter';
 
@@ -519,6 +529,9 @@ export function reduceMatchEvents(
 
       case 'chain_tx': {
         state.chainTxs.push(ev.payload);
+        if (ev.payload.status === 'confirmed') {
+          state.chainStatus = null;
+        }
         state.transcript.push({
           seq: ev.seq,
           t: ev.t,
@@ -528,6 +541,50 @@ export function reduceMatchEvents(
           text: `${ev.payload.status.toUpperCase()} - ${ev.payload.hash.slice(0, 18)}`,
           txHash: ev.payload.hash,
         });
+        break;
+      }
+
+      case 'chain_status': {
+        const cs = ev.payload;
+        if (cs.state === 'confirmed') {
+          state.chainStatus = null;
+          if (cs.message) {
+            state.transcript.push({
+              seq: ev.seq,
+              t: ev.t,
+              category: 'chain',
+              label: `Chain Sync (${cs.kind || 'Gno'})`,
+              text: cs.message,
+              txHash: cs.txHash,
+            });
+          }
+        } else {
+          state.chainStatus = cs;
+          if (cs.message) {
+            const attemptTag =
+              cs.attempt && cs.maxAttempts
+                ? ` ${cs.attempt}/${cs.maxAttempts}`
+                : cs.attempt
+                  ? ` #${cs.attempt}`
+                  : '';
+            const statusLabel =
+              cs.state === 'retrying'
+                ? `Chain Retry (${cs.kind}${attemptTag})`
+                : cs.state === 'checking'
+                  ? `Chain Check (${cs.kind})`
+                  : cs.state === 'failed'
+                    ? `Chain Error (${cs.kind})`
+                    : `Chain (${cs.kind})`;
+            state.transcript.push({
+              seq: ev.seq,
+              t: ev.t,
+              category: 'chain',
+              label: statusLabel,
+              text: cs.message,
+              txHash: cs.txHash,
+            });
+          }
+        }
         break;
       }
 
@@ -548,10 +605,19 @@ export function reduceMatchEvents(
       }
 
       case 'aborted': {
+        const friendlyReason = formatFriendlyAbortReason(ev.payload.reason);
         state.phase = 'aborted';
-        state.abortedReason = ev.payload.reason;
+        state.abortedReason = friendlyReason;
+        state.chainStatus = null;
         state.phaseBanner = 'Match Aborted';
-        state.narratorText = `Table closed early: ${ev.payload.reason}`;
+        state.narratorText = `Table closed early: ${friendlyReason}`;
+        state.transcript.push({
+          seq: ev.seq,
+          t: ev.t,
+          category: 'system',
+          label: 'Match Aborted',
+          text: friendlyReason,
+        });
         break;
       }
     }

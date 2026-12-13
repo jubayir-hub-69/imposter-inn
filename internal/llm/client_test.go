@@ -388,9 +388,197 @@ func TestOpenRouterMandatoryReasoningFallbackAndTestConnectionMaxTokens(t *testi
 
 	res := client.TestConnection(context.Background(), "groq", groqKey, "openai/gpt-oss-120b")
 	if !res.OK {
-		t.Fatalf("expected Groq TestConnection to succeed with max_tokens=220, got error: %s", res.Error)
+		t.Fatalf("expected Groq TestConnection to succeed with reasoning token budget, got error: %s", res.Error)
 	}
-	if groqMaxTok != 220 {
-		t.Fatalf("expected TestConnection max_tokens=220, got %d", groqMaxTok)
+	if groqMaxTok < 600 {
+		t.Fatalf("expected Groq gpt-oss TestConnection max_tokens >= 600, got %d", groqMaxTok)
+	}
+}
+
+func TestGroqReasoningEffortTokenBudgetAndJSONFormatFallback(t *testing.T) {
+	const groqKey = "test-groq-fix-key-777"
+
+	var (
+		gotReqs []chatRequest
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad json", http.StatusBadRequest)
+			return
+		}
+		gotReqs = append(gotReqs, req)
+
+		switch req.Model {
+		case "openai/gpt-oss-20b":
+			if req.ReasoningEffort != "low" || req.MaxTokens < 600 {
+				http.Error(w, `{"error":{"message":"expected reasoning_effort=low and max_tokens>=600"}}`, http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": `{"thought":"Low reasoning left room for JSON","text":"Warm and crispy."}`}},
+				},
+			})
+		case "qwen/qwen3.8-27b":
+			if req.MaxTokens != 220 {
+				http.Error(w, "expected qwen max_tokens to stay at 220 (not bumped to 600)", http.StatusBadRequest)
+				return
+			}
+			if req.ReasoningEffort == "none" {
+				http.Error(w, `{"error":{"message":"invalid reasoning_effort for qwen model"}}`, http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": `<think>maybe {not json}</think>{"thought":"Thinking stripped","text":"Definitely sweet."}`}},
+				},
+			})
+		case "allam-2-7b":
+			if req.ResponseFormat != nil {
+				http.Error(w, `{"error":{"code":"json_validate_failed","message":"Failed to generate JSON"}}`, http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": "Here you go: {\"thought\":\"Recovered without strict json_object\",\"text\":\"Sounds tropical!\"}"}},
+				},
+			})
+		case "empty-then-ok-model":
+			if req.ResponseFormat != nil {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"choices": []map[string]any{
+						{"message": map[string]any{"content": ""}},
+					},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": `{"thought":"Recovered from empty response","text":"Yellow skin."}`}},
+				},
+			})
+		default:
+			http.Error(w, "unexpected model", http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := &config.Config{
+		HouseProvider:      "groq",
+		GroqAPIKey:         groqKey,
+		GroqBaseURL:        srv.URL,
+		LLMTimeoutSeconds:  5,
+		LLMMaxOutputTokens: 220,
+		LLMTemperature:     0.7,
+	}
+	client := NewClient(cfg, nil, nil)
+
+	// 1. openai/gpt-oss-20b gets reasoning_effort="low" + max_tokens >= 600 on first try.
+	v1 := sampleSeatView(false, "Mango", "")
+	v1.SeatIdx = 0
+	v1.Seats[0] = engine.SeatAssignment{Idx: 0, Source: "house", Provider: "groq", ModelSlug: "openai/gpt-oss-20b", MaxTokens: 220}
+	mv1, err := client.Answer(context.Background(), v1, "")
+	if err != nil || mv1.Text != "Warm and crispy." {
+		t.Fatalf("gpt-oss-20b failed: mv=%+v err=%v", mv1, err)
+	}
+
+	// 2. qwen/qwen3.8-27b retries without reasoning_effort on 400 and strips <think> blocks.
+	v2 := sampleSeatView(false, "Mango", "")
+	v2.SeatIdx = 1
+	v2.Seats[1] = engine.SeatAssignment{Idx: 1, Source: "house", Provider: "groq", ModelSlug: "qwen/qwen3.8-27b", MaxTokens: 220}
+	mv2, err := client.Answer(context.Background(), v2, "")
+	if err != nil || mv2.Text != "Definitely sweet." {
+		t.Fatalf("qwen3.8-27b failed: mv=%+v err=%v", mv2, err)
+	}
+
+	// 3. allam-2-7b retries without response_format on json_validate_failed and extracts JSON.
+	v3 := sampleSeatView(false, "Mango", "")
+	v3.SeatIdx = 2
+	v3.Seats[2] = engine.SeatAssignment{Idx: 2, Source: "house", Provider: "groq", ModelSlug: "allam-2-7b", MaxTokens: 220}
+	mv3, err := client.Answer(context.Background(), v3, "")
+	if err != nil || mv3.Text != "Sounds tropical!" {
+		t.Fatalf("allam-2-7b json_validate_failed fallback failed: mv=%+v err=%v", mv3, err)
+	}
+
+	// 4. Empty content with response_format triggers fallback retry without response_format.
+	v4 := sampleSeatView(false, "Mango", "")
+	v4.SeatIdx = 3
+	v4.Seats[3] = engine.SeatAssignment{Idx: 3, Source: "house", Provider: "groq", ModelSlug: "empty-then-ok-model", MaxTokens: 220}
+	mv4, err := client.Answer(context.Background(), v4, "")
+	if err != nil || mv4.Text != "Yellow skin." {
+		t.Fatalf("empty content fallback failed: mv=%+v err=%v", mv4, err)
+	}
+
+	if len(gotReqs) != 7 {
+		t.Fatalf("expected 7 total HTTP attempts (1 + 2 + 2 + 2), got %d", len(gotReqs))
+	}
+}
+
+func TestGroq429HonorsRetryAfterAndRecovers(t *testing.T) {
+	const groqKey = "test-groq-429-key-888"
+	attempts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		if attempts == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"message":"Rate limit reached for model allam-2-7b. Please try again in 50ms."}}`)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": `{"thought":"Waited out rate limit","text":"Sweet tropical fruit."}`}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	cfg := &config.Config{
+		HouseProvider:      "groq",
+		GroqAPIKey:         groqKey,
+		GroqBaseURL:        srv.URL,
+		LLMTimeoutSeconds:  5,
+		LLMMaxOutputTokens: 220,
+		LLMTemperature:     0.7,
+	}
+	client := NewClient(cfg, nil, nil)
+	v := sampleSeatView(false, "Mango", "")
+	v.SeatIdx = 0
+	v.Seats[0] = engine.SeatAssignment{Idx: 0, Source: "house", Provider: "groq", ModelSlug: "allam-2-7b", MaxTokens: 220}
+
+	mv, err := client.Answer(context.Background(), v, "")
+	if err != nil || mv.Text != "Sweet tropical fruit." {
+		t.Fatalf("expected HTTP 429 retry to recover cleanly, got mv=%+v err=%v", mv, err)
+	}
+	if attempts != 2 {
+		t.Fatalf("expected 2 attempts (429 then 200), got %d", attempts)
+	}
+
+	// Long Retry-After (> 6s) must fail fast without sleeping so a rate-limited seat cannot stall the match.
+	longHits := 0
+	longSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		longHits++
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"error":{"message":"Rate limit reached for model qwen/qwen3.8-27b. Please try again in 20s."}}`)
+	}))
+	defer longSrv.Close()
+
+	cfg2 := &config.Config{
+		HouseProvider:      "groq",
+		GroqAPIKey:         groqKey,
+		GroqBaseURL:        longSrv.URL,
+		LLMTimeoutSeconds:  5,
+		LLMMaxOutputTokens: 220,
+		LLMTemperature:     0.7,
+	}
+	client2 := NewClient(cfg2, nil, nil)
+	start := time.Now()
+	_, err = client2.Answer(context.Background(), v, "")
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatalf("expected error on long 429 Retry-After")
+	}
+	if longHits != 1 || elapsed > 1*time.Second {
+		t.Fatalf("expected long 429 (>6s) to fail fast without waiting; hits=%d elapsed=%s", longHits, elapsed)
 	}
 }
