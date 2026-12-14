@@ -1339,3 +1339,137 @@ func TestAbortedMatchExcludedFromQuotaFeaturedLeaderboardAndSmart429(t *testing.
 	}
 }
 
+func TestSecurityHeadersFrameAncestorAndTrustProxy(t *testing.T) {
+	bundle, err := content.Load()
+	if err != nil {
+		t.Fatalf("load content: %v", err)
+	}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open memory store: %v", err)
+	}
+	defer st.Close()
+
+	makeServer := func(frameAncestor string, trustProxy bool) *Server {
+		cfg := &config.Config{
+			Port:                     7860,
+			PublicBaseURL:            "https://demo-imposter-inn.hf.space",
+			AllowedOrigin:            "https://demo-imposter-inn.hf.space",
+			FrameAncestorOrigin:      frameAncestor,
+			TrustProxy:               trustProxy,
+			SessionSecret:            "unit-test-secret-0123456789abcdef",
+			AdminToken:               "unit-admin-token-0123456789abcdef",
+			GnoChainID:               "onyx-1",
+			GnoRealmPath:             "gno.land/r/test/imposterinn",
+			GnoGnowebURL:             "https://onyx.testnets.gno.land",
+			GnoExplorerURL:           "https://gnoscan.io",
+			HouseProvider:            "groq",
+			MaxConcurrentMatches:     1,
+			MaxMatchesPerVisitorHour: 2,
+			MaxMatchesPerDayGlobal:   20,
+			MaxLLMCallsPerMatch:      40,
+			MatchWallClockLimitSec:   60,
+			DailyBudgetUSD:           10,
+			TotalBudgetUSD:           50,
+		}
+		fc := &fakeChain{nextID: 1}
+		eng := engine.New(bundle, fc, st, stubAgentProvider{}, 40, 30*time.Second, nil)
+		return NewServer(ServerOptions{
+			Config:     cfg,
+			Bundle:     bundle,
+			Store:      st,
+			Engine:     eng,
+			ChainQuery: fc,
+			LLMControl: newStubLLMControl("groq", true, false),
+			LLMReady:   true,
+		})
+	}
+
+	// 1. Default (empty FRAME_ANCESTOR_ORIGIN): strict X-Frame-Options: DENY + frame-ancestors 'none'.
+	strictSrv := makeServer("", false)
+	rec := httptest.NewRecorder()
+	strictSrv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("expected X-Frame-Options=DENY by default, got %q", got)
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("expected frame-ancestors 'none' by default, got %q", csp)
+	}
+	// Cross-site Sec-Fetch-Site must be blocked even with matching Origin when no frame ancestor is configured.
+	crossReq := httptest.NewRequest(http.MethodPost, "/api/byok/test", strings.NewReader(`{}`))
+	crossReq.Header.Set("Origin", "https://demo-imposter-inn.hf.space")
+	crossReq.Header.Set("Sec-Fetch-Site", "cross-site")
+	crossRec := httptest.NewRecorder()
+	strictSrv.Handler().ServeHTTP(crossRec, crossReq)
+	if crossRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-site POST without FRAME_ANCESTOR_ORIGIN, got %d", crossRec.Code)
+	}
+
+	// 2. Non-HTTPS FRAME_ANCESTOR_ORIGIN is ignored and falls back to strict DENY.
+	httpSrv := makeServer("http://huggingface.co", false)
+	recHTTP := httptest.NewRecorder()
+	httpSrv.Handler().ServeHTTP(recHTTP, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	if got := recHTTP.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("expected non-HTTPS FRAME_ANCESTOR_ORIGIN to fall back to DENY, got %q", got)
+	}
+
+	// 3. Valid HTTPS FRAME_ANCESTOR_ORIGIN (Hugging Face Spaces): omits X-Frame-Options, sets CSP frame-ancestors.
+	hfSrv := makeServer("https://huggingface.co", true)
+	recHF := httptest.NewRecorder()
+	hfSrv.Handler().ServeHTTP(recHF, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	if got := recHF.Header().Get("X-Frame-Options"); got != "" {
+		t.Fatalf("expected X-Frame-Options omitted when FRAME_ANCESTOR_ORIGIN is set, got %q", got)
+	}
+	if csp := recHF.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'self' https://huggingface.co") {
+		t.Fatalf("expected frame-ancestors 'self' https://huggingface.co, got %q", csp)
+	}
+	// Inside allowed iframe, same-origin Origin + Sec-Fetch-Site: cross-site passes middleware (reaches handler validation -> 400).
+	iframeReq := httptest.NewRequest(http.MethodPost, "/api/byok/test", strings.NewReader(`{}`))
+	iframeReq.Header.Set("Origin", "https://demo-imposter-inn.hf.space")
+	iframeReq.Header.Set("Sec-Fetch-Site", "cross-site")
+	iframeRec := httptest.NewRecorder()
+	hfSrv.Handler().ServeHTTP(iframeRec, iframeReq)
+	if iframeRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected iframe same-origin POST to pass CSRF guard and reach handler (400), got %d: %s", iframeRec.Code, iframeRec.Body.String())
+	}
+	// Untrusted origin is still blocked with 403.
+	evilReq := httptest.NewRequest(http.MethodPost, "/api/byok/test", strings.NewReader(`{}`))
+	evilReq.Header.Set("Origin", "https://evil.example")
+	evilReq.Header.Set("Sec-Fetch-Site", "cross-site")
+	evilRec := httptest.NewRecorder()
+	hfSrv.Handler().ServeHTTP(evilRec, evilReq)
+	if evilRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for untrusted origin, got %d", evilRec.Code)
+	}
+	// Missing Origin with Sec-Fetch-Site: cross-site is still blocked with 403.
+	noOriginReq := httptest.NewRequest(http.MethodPost, "/api/byok/test", strings.NewReader(`{}`))
+	noOriginReq.Header.Set("Sec-Fetch-Site", "cross-site")
+	noOriginRec := httptest.NewRecorder()
+	hfSrv.Handler().ServeHTTP(noOriginRec, noOriginReq)
+	if noOriginRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for missing Origin + cross-site, got %d", noOriginRec.Code)
+	}
+
+	// 4. TRUST_PROXY extracts real client IP right-to-left behind private proxy, while keeping /admin locked.
+	proxied := httptest.NewRequest(http.MethodGet, "/admin/status", nil)
+	proxied.RemoteAddr = "10.16.0.4:54321"
+	proxied.Header.Set("X-Forwarded-For", "198.51.100.1, 203.0.113.42, 10.16.0.9")
+	proxied.Header.Set("X-Admin-Token", "unit-admin-token-0123456789abcdef")
+
+	if got := clientIPWithTrust(proxied, true); got != "203.0.113.42" {
+		t.Fatalf("TRUST_PROXY=true expected rightmost public IP 203.0.113.42, got %q", got)
+	}
+	if got := clientIPWithTrust(proxied, false); got != "10.16.0.4" {
+		t.Fatalf("TRUST_PROXY=false must ignore X-Forwarded-For from private IP, got %q", got)
+	}
+	if isDirectLoopback(proxied) {
+		t.Fatalf("proxied request must never be treated as direct loopback")
+	}
+	adminRec := httptest.NewRecorder()
+	hfSrv.Handler().ServeHTTP(adminRec, proxied)
+	if adminRec.Code != http.StatusForbidden {
+		t.Fatalf("expected /admin/status behind TRUST_PROXY to remain 403 forbidden, got %d", adminRec.Code)
+	}
+}
+
+

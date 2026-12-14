@@ -307,10 +307,17 @@ func (s *Server) withSecurityMiddleware(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("X-Frame-Options", "DENY")
+		frameAncestors := "'none'"
+		hasFrameAncestor := false
+		if fa := normalizeOrigin(s.cfg.FrameAncestorOrigin); fa != "" && strings.HasPrefix(fa, "https://") {
+			frameAncestors = "'self' " + fa
+			hasFrameAncestor = true
+		} else {
+			h.Set("X-Frame-Options", "DENY")
+		}
 		h.Set(
 			"Content-Security-Policy",
-			"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+			"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors "+frameAncestors+"; base-uri 'self'; form-action 'self'",
 		)
 		if s.isHTTPS() {
 			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
@@ -344,9 +351,13 @@ func (s *Server) withSecurityMiddleware(next http.Handler) http.Handler {
 		}
 
 		// Reject cross-site Sec-Fetch-Site headers on mutating requests.
+		// When an explicit HTTPS FRAME_ANCESTOR_ORIGIN (e.g. https://huggingface.co) is configured,
+		// same-origin fetch() inside the allowed iframe sends Origin == ALLOWED_ORIGIN alongside
+		// Sec-Fetch-Site: cross-site due to the cross-site parent frame. Permit ONLY when Origin is
+		// present and verified by isAllowedOrigin; all other cross-site calls remain blocked.
 		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete {
 			sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
-			if sfs == "cross-site" {
+			if sfs == "cross-site" && !(hasFrameAncestor && origin != "" && s.isAllowedOrigin(r, origin)) {
 				writeJSON(w, http.StatusForbidden, map[string]any{"error": "cross-site request blocked"})
 				return
 			}
@@ -457,22 +468,29 @@ func (s *Server) verifyCSRF(r *http.Request, sid string) bool {
 
 // clientIP extracts the effective client IP safely.
 // Forwarding headers (X-Forwarded-For, X-Real-IP) are trusted ONLY when RemoteAddr is a
-// loopback reverse proxy (e.g. local Caddy/Nginx), and X-Forwarded-For is walked right-to-left
-// so callers cannot spoof rate limits by prepending forged addresses.
+// loopback reverse proxy (e.g. local Caddy/Nginx) or, when trustProxy is explicitly enabled,
+// a private cloud proxy IP (e.g. Hugging Face Spaces edge). X-Forwarded-For is walked
+// right-to-left so callers cannot spoof rate limits by prepending forged addresses.
 func clientIP(r *http.Request) string {
+	return clientIPWithTrust(r, false)
+}
+
+func clientIPWithTrust(r *http.Request, trustPrivateProxy bool) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
 	host = strings.TrimSpace(host)
 	ip := net.ParseIP(host)
-	if ip != nil && ip.IsLoopback() {
+	isTrustedProxy := ip != nil && (ip.IsLoopback() || (trustPrivateProxy && ip.IsPrivate()))
+	if isTrustedProxy {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 			parts := strings.Split(xff, ",")
 			for i := len(parts) - 1; i >= 0; i-- {
 				candidate := strings.TrimSpace(parts[i])
 				if parsed := net.ParseIP(candidate); parsed != nil {
-					if !parsed.IsLoopback() || i == 0 {
+					isInternal := parsed.IsLoopback() || (trustPrivateProxy && parsed.IsPrivate())
+					if !isInternal || i == 0 {
 						return parsed.String()
 					}
 				}
@@ -492,7 +510,7 @@ func clientIP(r *http.Request) string {
 
 func (s *Server) hashClientIP(r *http.Request) string {
 	mac := hmac.New(sha256.New, s.hmacKey)
-	mac.Write([]byte("ip|" + clientIP(r)))
+	mac.Write([]byte("ip|" + clientIPWithTrust(r, s.cfg.TrustProxy)))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 

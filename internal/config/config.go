@@ -10,12 +10,14 @@ import (
 
 type Config struct {
 	// Server
-	Port          int
-	PublicBaseURL string
-	AllowedOrigin string
-	SessionSecret     string
-	BYOKEncryptionKey string
-	AdminToken        string
+	Port                int
+	PublicBaseURL       string
+	AllowedOrigin       string
+	FrameAncestorOrigin string
+	TrustProxy          bool
+	SessionSecret       string
+	BYOKEncryptionKey   string
+	AdminToken          string
 	LogLevel      string
 	DBPath        string
 
@@ -107,6 +109,8 @@ func Load(dotenvPath string) (*Config, error) {
 		Port:                     envInt("PORT", 8080),
 		PublicBaseURL:            envStr("PUBLIC_BASE_URL", "http://localhost:8080"),
 		AllowedOrigin:            envStr("ALLOWED_ORIGIN", "http://localhost:8080"),
+		FrameAncestorOrigin:      envStr("FRAME_ANCESTOR_ORIGIN", ""),
+		TrustProxy:               envBool("TRUST_PROXY", false),
 		SessionSecret:            envStr("SESSION_SECRET", ""),
 		BYOKEncryptionKey:        envStr("BYOK_ENCRYPTION_KEY", ""),
 		AdminToken:               envStr("ADMIN_TOKEN", ""),
