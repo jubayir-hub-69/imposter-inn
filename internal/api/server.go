@@ -147,13 +147,15 @@ type Server struct {
 	llmReady   bool
 	logger     *slog.Logger
 	startedAt  time.Time
-	hmacKey    []byte
-
+	hmacKey           []byte
+	byokCipher        *store.BYOKCipher
 	houseProvFallback atomic.Value // used only if llmControl == nil
 	killSwitch        atomic.Bool
 	hub               *matchHub
 	boardCache        leaderboardCache
 	byokTestLimiter   byokRateBucket
+	walletAuthLimiter byokRateBucket
+	walletChallenges  walletChallengeStore
 	shutdownOnce      sync.Once
 	shutdownCh        chan struct{}
 	mux               *http.ServeMux
@@ -175,6 +177,18 @@ func NewServer(opts ServerOptions) *Server {
 		_, _ = rand.Read(keyBytes)
 	}
 
+	encSecret := strings.TrimSpace(opts.Config.BYOKEncryptionKey)
+	var encKeyBytes []byte
+	if encSecret != "" {
+		encKeyBytes = []byte(encSecret)
+	} else {
+		encKeyBytes = keyBytes
+	}
+	byokCipher, err := store.NewBYOKCipher(encKeyBytes)
+	if err != nil {
+		logger.Warn("byok at-rest cipher initialization failed", "err", err)
+	}
+
 	s := &Server{
 		cfg:        opts.Config,
 		bundle:     opts.Bundle,
@@ -187,6 +201,7 @@ func NewServer(opts ServerOptions) *Server {
 		logger:     logger,
 		startedAt:  time.Now(),
 		hmacKey:    keyBytes,
+		byokCipher: byokCipher,
 		hub:        newMatchHub(),
 		shutdownCh: make(chan struct{}),
 		mux:        http.NewServeMux(),
@@ -258,6 +273,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/matches/{id}", s.handleGetMatch)
 	s.mux.HandleFunc("POST /api/matches/{id}/abort", s.handleAbortMatch)
 	s.mux.HandleFunc("POST /api/byok/test", s.handleBYOKTest)
+	s.mux.HandleFunc("GET /api/byok/configs", s.handleListBYOKConfigs)
+	s.mux.HandleFunc("POST /api/byok/configs", s.handleSaveBYOKConfig)
+	s.mux.HandleFunc("DELETE /api/byok/configs/{id}", s.handleDeleteBYOKConfig)
+	s.mux.HandleFunc("PUT /api/byok/seats", s.handleSaveSeatPrefs)
+	s.mux.HandleFunc("POST /api/auth/wallet/challenge", s.handleWalletChallenge)
+	s.mux.HandleFunc("POST /api/auth/wallet/verify", s.handleWalletVerify)
+	s.mux.HandleFunc("POST /api/auth/wallet/logout", s.handleWalletLogout)
 	s.mux.HandleFunc("POST /api/settings/house-provider", s.handleSetHouseProvider)
 	s.mux.HandleFunc("GET /api/replays", s.handleListReplays)
 	s.mux.HandleFunc("GET /api/replays/{id}", s.handleGetReplay)
@@ -301,7 +323,7 @@ func (s *Server) withSecurityMiddleware(next http.Handler) http.Handler {
 			if s.isAllowedOrigin(r, origin) {
 				h.Set("Access-Control-Allow-Origin", origin)
 				h.Set("Access-Control-Allow-Credentials", "true")
-				h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+				h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 				h.Set("Access-Control-Allow-Headers", "Content-Type, Last-Event-ID, X-CSRF-Token, X-Admin-Token")
 			}
 			if r.Method == http.MethodOptions {
@@ -546,13 +568,14 @@ func (s *Server) handleRoster(w http.ResponseWriter, r *http.Request) {
 }
 
 type seatRequestPayload struct {
-	Source      string `json:"source"`   // "house" | "byok"
-	AgentID     string `json:"agentId"`  // House model ID when source == "house"
-	Provider    string `json:"provider"` // BYOK provider id
-	ModelID     string `json:"modelId"`  // BYOK model slug
-	ModelLabel  string `json:"modelLabel,omitempty"`
-	APIKey      string `json:"apiKey,omitempty"` // Ephemeral in-memory only; never logged/stored/returned
-	CustomModel bool   `json:"customModel,omitempty"`
+	Source       string `json:"source"`                 // "house" | "byok"
+	AgentID      string `json:"agentId"`                // House model ID when source == "house"
+	BYOKConfigID string `json:"byokConfigId,omitempty"` // Saved encrypted BYOK config ID for authenticated wallet
+	Provider     string `json:"provider"`               // BYOK provider id
+	ModelID      string `json:"modelId"`                // BYOK model slug
+	ModelLabel   string `json:"modelLabel,omitempty"`
+	APIKey       string `json:"apiKey,omitempty"` // Ephemeral in-memory only; never logged/stored/returned
+	CustomModel  bool   `json:"customModel,omitempty"`
 }
 
 type createMatchPayload struct {
@@ -598,8 +621,15 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	hp := s.activeHouseProvider()
+	walletAddr := s.authenticatedWallet(r)
 	var seatConfigs [4]engine.SeatConfig
 	var hasHouseSeat bool
+
+	wipeSeatKeys := func() {
+		for i := 0; i < 4; i++ {
+			seatConfigs[i].APIKey = ""
+		}
+	}
 
 	if len(req.Seats) > 0 {
 		if len(req.Seats) != 4 {
@@ -612,17 +642,48 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 				src = "house"
 			}
 			if src == "byok" {
+				cfgID := strings.TrimSpace(sp.BYOKConfigID)
+				if cfgID != "" {
+					rec, plainKey, err := s.resolvePlayerBYOKKey(r, walletAddr, cfgID)
+					if err != nil {
+						wipeSeatKeys()
+						status := http.StatusBadRequest
+						if walletAddr == "" {
+							status = http.StatusUnauthorized
+						}
+						writeJSON(w, status, map[string]any{"error": fmt.Sprintf("seat %d: %s", i+1, err.Error())})
+						return
+					}
+					prov, ok := s.bundle.BYOKProvider(rec.Provider)
+					if !ok {
+						wipeSeatKeys()
+						writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("seat %d: unsupported BYOK provider", i+1)})
+						return
+					}
+					seatConfigs[i] = engine.SeatConfig{
+						Source:      "byok",
+						Provider:    prov.ID,
+						ModelID:     rec.ModelID,
+						ModelLabel:  rec.ModelLabel,
+						APIKey:      plainKey,
+						CustomModel: rec.CustomModel,
+					}
+					continue
+				}
 				prov, ok := s.bundle.BYOKProvider(sp.Provider)
 				if !ok {
+					wipeSeatKeys()
 					writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("seat %d: unsupported BYOK provider", i+1)})
 					return
 				}
 				modelID := strings.TrimSpace(sp.ModelID)
 				if modelID == "" || len(modelID) > 128 || strings.ContainsAny(modelID, " \t\r\n") {
+					wipeSeatKeys()
 					writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("seat %d: invalid BYOK model ID", i+1)})
 					return
 				}
 				if strings.TrimSpace(sp.APIKey) == "" {
+					wipeSeatKeys()
 					writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("seat %d: BYOK API key is required", i+1)})
 					return
 				}
@@ -642,6 +703,7 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 					spec, ok = s.bundle.AgentByID(aid)
 				}
 				if !ok {
+					wipeSeatKeys()
 					writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("seat %d: unknown house model id %q", i+1, aid)})
 					return
 				}
@@ -652,6 +714,7 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 					ModelID:  spec.Slug,
 				}
 			} else {
+				wipeSeatKeys()
 				writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("seat %d: source must be 'house' or 'byok'", i+1)})
 				return
 			}
@@ -678,12 +741,6 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 				Provider: spec.Provider,
 				ModelID:  spec.Slug,
 			}
-		}
-	}
-
-	wipeSeatKeys := func() {
-		for i := 0; i < 4; i++ {
-			seatConfigs[i].APIKey = ""
 		}
 	}
 
@@ -828,7 +885,9 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Rotate signed 128-bit anonymous session token on match creation (anti-fixation / hijacking).
+	// Rotate signed 128-bit session token on match creation (anti-fixation / hijacking)
+	// while preserving any authenticated Adena wallet session bound to existingSID.
+	s.migrateWalletSession(r.Context(), existingSID, newSID)
 	s.setSessionCookie(w, r, newSID)
 
 	go func(seatsCopy [4]engine.SeatConfig) {
@@ -896,6 +955,7 @@ func (s *Server) handleBYOKTest(w http.ResponseWriter, r *http.Request) {
 
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 	var body struct {
+		ConfigID string `json:"configId"`
 		Provider string `json:"provider"`
 		APIKey   string `json:"apiKey"`
 		ModelID  string `json:"modelId"`
@@ -904,16 +964,44 @@ func (s *Server) handleBYOKTest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON body"})
 		return
 	}
+	defer func() { body.APIKey = "" }()
 
-	if _, ok := s.bundle.BYOKProvider(body.Provider); !ok {
+	providerID := strings.TrimSpace(body.Provider)
+	apiKey := strings.TrimSpace(body.APIKey)
+	modelID := strings.TrimSpace(body.ModelID)
+
+	if apiKey == "" && strings.TrimSpace(body.ConfigID) != "" {
+		walletAddr := s.authenticatedWallet(r)
+		rec, plainKey, err := s.resolvePlayerBYOKKey(r, walletAddr, strings.TrimSpace(body.ConfigID))
+		if err != nil {
+			status := http.StatusBadRequest
+			if walletAddr == "" {
+				status = http.StatusUnauthorized
+			}
+			writeJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if providerID == "" {
+			providerID = rec.Provider
+		} else if !strings.EqualFold(providerID, rec.Provider) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "Saved key belongs to a different provider; enter a new key for this provider."})
+			return
+		}
+		apiKey = plainKey
+		if modelID == "" {
+			modelID = rec.ModelID
+		}
+	}
+
+	if _, ok := s.bundle.BYOKProvider(providerID); !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "Unsupported provider."})
 		return
 	}
-	if strings.TrimSpace(body.APIKey) == "" {
+	if apiKey == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "API key is required."})
 		return
 	}
-	if strings.TrimSpace(body.ModelID) == "" {
+	if modelID == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "Model ID is required."})
 		return
 	}
@@ -923,8 +1011,8 @@ func (s *Server) handleBYOKTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res := s.llmControl.TestConnection(r.Context(), body.Provider, body.APIKey, body.ModelID)
-	body.APIKey = "" // Clear immediately
+	res := s.llmControl.TestConnection(r.Context(), providerID, apiKey, modelID)
+	apiKey = ""
 	if !res.OK {
 		writeJSON(w, http.StatusOK, res)
 		return
@@ -1386,6 +1474,12 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 	hp := s.activeHouseProvider()
 	houseReady := s.isActiveHouseReady()
+	walletAddr := ""
+	if s.store != nil {
+		if a, err := s.store.GetWalletSession(r.Context(), sid); err == nil {
+			walletAddr = a
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"live":                   true,
 		"realmPath":              s.cfg.GnoRealmPath,
@@ -1401,9 +1495,14 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"llmReady":               houseReady,
 		"killSwitch":             s.killSwitch.Load(),
 		"csrfToken":              s.csrfTokenFor(sid),
-		"personalities":          s.bundle.Personalities,
-		"byokProviders":          byokList,
-		"narrator":               s.bundle.Narrator,
+		"walletAuth": map[string]any{
+			"provider":      "adena",
+			"authenticated": walletAddr != "",
+			"walletAddress": walletAddr,
+		},
+		"personalities": s.bundle.Personalities,
+		"byokProviders": byokList,
+		"narrator":      s.bundle.Narrator,
 	})
 }
 

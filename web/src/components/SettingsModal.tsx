@@ -221,9 +221,11 @@ export function SettingsModal({
         <section className="dialog-section dialog-security-note">
           <h2 className="dialog-subtitle">BYOK Privacy &amp; Key Safety</h2>
           <p className="dialog-help">
-            When you add BYOK seats on the Tavern home screen, keys stay in browser memory for this
-            session only and are sent strictly over HTTPS to run model turns on our server. Keys
-            are never logged, never stored in SQLite, never written on-chain, and never echoed back.
+            Sign in with your Gno.land Adena wallet to persist BYOK configurations across refreshes,
+            reconnects, and seat switches. Saved API keys are encrypted at rest (AES-256-GCM) tied
+            to your authenticated <code>g1</code> address, decrypted only in server memory for your
+            match, and never logged, written on-chain, or returned to the browser. Unsaved one-off
+            keys remain in memory for a single match only.
           </p>
         </section>
       </div>

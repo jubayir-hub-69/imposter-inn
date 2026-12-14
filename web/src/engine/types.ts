@@ -86,11 +86,39 @@ export interface BYOKProviderMeta {
   models: BYOKModelOption[];
 }
 
+export interface WalletAuthState {
+  provider: 'adena';
+  authenticated: boolean;
+  walletAddress: string;
+}
+
+export interface SavedBYOKConfig {
+  id: string;
+  label: string;
+  provider: BYOKProviderId;
+  modelId: string;
+  modelLabel: string;
+  customModel: boolean;
+  customValidated: boolean;
+  keyHint: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PlayerSeatPref {
+  source: 'house' | 'byok';
+  agentId?: string;
+  byokConfigId?: string;
+}
+
 export interface SeatSelection {
   source: 'house' | 'byok';
   // House fields
   agentId?: string;
-  // BYOK fields (apiKey stays in browser memory only; never persisted to storage)
+  // Saved authenticated BYOK config reference (encrypted key resolved server-side)
+  byokConfigId?: string;
+  keyHint?: string;
+  // BYOK fields (inline apiKey stays in browser memory only; never persisted in localStorage)
   provider?: BYOKProviderId;
   modelId?: string;
   modelLabel?: string;

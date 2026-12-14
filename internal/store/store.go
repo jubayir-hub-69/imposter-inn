@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -41,6 +43,38 @@ type StoredEvent struct {
 	Type    string          `json:"type"`
 	Payload json.RawMessage `json:"payload"`
 }
+
+// PlayerBYOKConfig is the public, secret-free summary returned to the authenticated wallet.
+type PlayerBYOKConfig struct {
+	ID              string `json:"id"`
+	Label           string `json:"label"`
+	Provider        string `json:"provider"`
+	ModelID         string `json:"modelId"`
+	ModelLabel      string `json:"modelLabel"`
+	CustomModel     bool   `json:"customModel"`
+	CustomValidated bool   `json:"customValidated"`
+	KeyHint         string `json:"keyHint"`
+	CreatedAt       int64  `json:"createdAt"`
+	UpdatedAt       int64  `json:"updatedAt"`
+}
+
+// PlayerBYOKConfigRecord includes the encrypted API key ciphertext for server-side resolution only.
+type PlayerBYOKConfigRecord struct {
+	PlayerBYOKConfig
+	WalletAddress string `json:"-"`
+	KeyCiphertext string `json:"-"`
+}
+
+// PlayerSeatPref persists one of the 4 table seat selections for an authenticated wallet.
+type PlayerSeatPref struct {
+	Source       string `json:"source"`                 // "house" | "byok"
+	AgentID      string `json:"agentId,omitempty"`      // used when source == "house"
+	BYOKConfigID string `json:"byokConfigId,omitempty"` // used when source == "byok"
+}
+
+const MaxBYOKConfigsPerWallet = 24
+
+var ErrBYOKConfigLimitReached = errors.New("maximum saved BYOK configurations reached for this wallet")
 
 func Open(dbPath string) (*Store, error) {
 	if dbPath != ":memory:" {
@@ -140,6 +174,38 @@ CREATE INDEX IF NOT EXISTS idx_budget_created ON budget_ledger(created_at DESC);
 CREATE TABLE IF NOT EXISTS app_settings (
 	key TEXT PRIMARY KEY,
 	value TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS wallet_sessions (
+	session_id TEXT PRIMARY KEY,
+	wallet_address TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	last_seen_at INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wallet_sessions_wallet ON wallet_sessions(wallet_address);
+CREATE INDEX IF NOT EXISTS idx_wallet_sessions_expires ON wallet_sessions(expires_at);
+
+CREATE TABLE IF NOT EXISTS player_byok_configs (
+	id TEXT PRIMARY KEY,
+	wallet_address TEXT NOT NULL,
+	label TEXT NOT NULL DEFAULT '',
+	provider TEXT NOT NULL,
+	model_id TEXT NOT NULL,
+	model_label TEXT NOT NULL DEFAULT '',
+	custom_model INTEGER NOT NULL DEFAULT 0,
+	custom_validated INTEGER NOT NULL DEFAULT 0,
+	key_ciphertext TEXT NOT NULL,
+	key_hint TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_player_byok_wallet ON player_byok_configs(wallet_address, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS player_seat_prefs (
+	wallet_address TEXT PRIMARY KEY,
+	seats_json TEXT NOT NULL,
 	updated_at INTEGER NOT NULL
 );
 `
@@ -421,6 +487,251 @@ INSERT INTO app_settings (key, value, updated_at)
 VALUES (?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`,
 		key, value, time.Now().Unix(),
+	)
+	return err
+}
+
+// --- Authenticated Wallet Sessions & Persistent BYOK Configs ---
+
+func (s *Store) UpsertWalletSession(ctx context.Context, sessionID, walletAddress string, ttl time.Duration) error {
+	sid := strings.TrimSpace(sessionID)
+	addr := strings.TrimSpace(walletAddress)
+	if sid == "" || addr == "" {
+		return errors.New("session_id and wallet_address are required")
+	}
+	now := time.Now().Unix()
+	exp := now + int64(ttl.Seconds())
+	if exp <= now {
+		exp = now + 86400*7
+	}
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM wallet_sessions WHERE expires_at < ?`, now)
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO wallet_sessions (session_id, wallet_address, created_at, last_seen_at, expires_at)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(session_id) DO UPDATE SET
+	wallet_address=excluded.wallet_address,
+	last_seen_at=excluded.last_seen_at,
+	expires_at=excluded.expires_at`,
+		sid, addr, now, now, exp,
+	)
+	return err
+}
+
+func (s *Store) GetWalletSession(ctx context.Context, sessionID string) (string, error) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return "", nil
+	}
+	now := time.Now().Unix()
+	var addr string
+	var exp int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT wallet_address, expires_at FROM wallet_sessions WHERE session_id=?`,
+		sid,
+	).Scan(&addr, &exp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if exp <= now {
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM wallet_sessions WHERE session_id=?`, sid)
+		return "", nil
+	}
+	_, _ = s.db.ExecContext(ctx, `UPDATE wallet_sessions SET last_seen_at=? WHERE session_id=?`, now, sid)
+	return addr, nil
+}
+
+func (s *Store) DeleteWalletSession(ctx context.Context, sessionID string) error {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM wallet_sessions WHERE session_id=?`, sid)
+	return err
+}
+
+func (s *Store) ListPlayerBYOKConfigs(ctx context.Context, walletAddress string) ([]PlayerBYOKConfig, error) {
+	addr := strings.TrimSpace(walletAddress)
+	if addr == "" {
+		return []PlayerBYOKConfig{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, label, provider, model_id, model_label, custom_model, custom_validated, key_hint, created_at, updated_at
+FROM player_byok_configs
+WHERE wallet_address=?
+ORDER BY updated_at DESC, created_at DESC`, addr)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]PlayerBYOKConfig, 0)
+	for rows.Next() {
+		var item PlayerBYOKConfig
+		var customMod, customVal int
+		if err := rows.Scan(
+			&item.ID, &item.Label, &item.Provider, &item.ModelID, &item.ModelLabel,
+			&customMod, &customVal, &item.KeyHint, &item.CreatedAt, &item.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		item.CustomModel = customMod != 0
+		item.CustomValidated = customVal != 0
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetPlayerBYOKConfig(ctx context.Context, walletAddress, configID string) (*PlayerBYOKConfigRecord, error) {
+	addr := strings.TrimSpace(walletAddress)
+	id := strings.TrimSpace(configID)
+	if addr == "" || id == "" {
+		return nil, sql.ErrNoRows
+	}
+	var rec PlayerBYOKConfigRecord
+	var customMod, customVal int
+	err := s.db.QueryRowContext(ctx, `
+SELECT id, wallet_address, label, provider, model_id, model_label, custom_model, custom_validated,
+       key_ciphertext, key_hint, created_at, updated_at
+FROM player_byok_configs
+WHERE id=? AND wallet_address=?`, id, addr).Scan(
+		&rec.ID, &rec.WalletAddress, &rec.Label, &rec.Provider, &rec.ModelID, &rec.ModelLabel,
+		&customMod, &customVal, &rec.KeyCiphertext, &rec.KeyHint, &rec.CreatedAt, &rec.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	rec.CustomModel = customMod != 0
+	rec.CustomValidated = customVal != 0
+	return &rec, nil
+}
+
+func (s *Store) UpsertPlayerBYOKConfig(ctx context.Context, rec PlayerBYOKConfigRecord) error {
+	addr := strings.TrimSpace(rec.WalletAddress)
+	id := strings.TrimSpace(rec.ID)
+	if addr == "" || id == "" {
+		return errors.New("wallet_address and id are required")
+	}
+	var exists int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM player_byok_configs WHERE id=? AND wallet_address=?`, id, addr,
+	).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		// Reject ID collisions belonging to another wallet.
+		var other int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM player_byok_configs WHERE id=?`, id).Scan(&other); err != nil {
+			return err
+		}
+		if other > 0 {
+			return errors.New("config id already belongs to another wallet")
+		}
+		var count int
+		if err := s.db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM player_byok_configs WHERE wallet_address=?`, addr,
+		).Scan(&count); err != nil {
+			return err
+		}
+		if count >= MaxBYOKConfigsPerWallet {
+			return ErrBYOKConfigLimitReached
+		}
+	}
+
+	now := time.Now().Unix()
+	createdAt := rec.CreatedAt
+	if createdAt <= 0 {
+		createdAt = now
+	}
+	cm, cv := 0, 0
+	if rec.CustomModel {
+		cm = 1
+	}
+	if rec.CustomValidated {
+		cv = 1
+	}
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO player_byok_configs (
+	id, wallet_address, label, provider, model_id, model_label,
+	custom_model, custom_validated, key_ciphertext, key_hint, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+	label=excluded.label,
+	provider=excluded.provider,
+	model_id=excluded.model_id,
+	model_label=excluded.model_label,
+	custom_model=excluded.custom_model,
+	custom_validated=excluded.custom_validated,
+	key_ciphertext=excluded.key_ciphertext,
+	key_hint=excluded.key_hint,
+	updated_at=excluded.updated_at
+WHERE player_byok_configs.wallet_address=excluded.wallet_address`,
+		id, addr, strings.TrimSpace(rec.Label), strings.ToLower(strings.TrimSpace(rec.Provider)),
+		strings.TrimSpace(rec.ModelID), strings.TrimSpace(rec.ModelLabel),
+		cm, cv, rec.KeyCiphertext, rec.KeyHint, createdAt, now,
+	)
+	return err
+}
+
+func (s *Store) DeletePlayerBYOKConfig(ctx context.Context, walletAddress, configID string) (bool, error) {
+	addr := strings.TrimSpace(walletAddress)
+	id := strings.TrimSpace(configID)
+	if addr == "" || id == "" {
+		return false, nil
+	}
+	res, err := s.db.ExecContext(ctx,
+		`DELETE FROM player_byok_configs WHERE id=? AND wallet_address=?`, id, addr,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (s *Store) GetPlayerSeatPrefs(ctx context.Context, walletAddress string) ([]PlayerSeatPref, error) {
+	addr := strings.TrimSpace(walletAddress)
+	if addr == "" {
+		return []PlayerSeatPref{}, nil
+	}
+	var raw string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT seats_json FROM player_seat_prefs WHERE wallet_address=?`, addr,
+	).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return []PlayerSeatPref{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []PlayerSeatPref
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return []PlayerSeatPref{}, nil
+	}
+	if out == nil {
+		out = []PlayerSeatPref{}
+	}
+	return out, nil
+}
+
+func (s *Store) SetPlayerSeatPrefs(ctx context.Context, walletAddress string, prefs []PlayerSeatPref) error {
+	addr := strings.TrimSpace(walletAddress)
+	if addr == "" {
+		return errors.New("wallet_address is required")
+	}
+	if prefs == nil {
+		prefs = []PlayerSeatPref{}
+	}
+	raw, err := json.Marshal(prefs)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `
+INSERT INTO player_seat_prefs (wallet_address, seats_json, updated_at)
+VALUES (?, ?, ?)
+ON CONFLICT(wallet_address) DO UPDATE SET seats_json=excluded.seats_json, updated_at=excluded.updated_at`,
+		addr, string(raw), time.Now().Unix(),
 	)
 	return err
 }

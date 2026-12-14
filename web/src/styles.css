@@ -3218,6 +3218,133 @@ dialog.tavern-dialog::backdrop {
   }
 }
 
+/* --- Adena Wallet Auth & Persistent BYOK Profile Controls --- */
+.nav-wallet-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nav-wallet-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1.5px solid var(--mint-ok);
+  background: rgba(20, 52, 40, 0.85);
+  color: #b9ffd8;
+  font-family: var(--font-accent);
+  font-size: 0.82rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.nav-wallet-btn {
+  border-color: var(--lantern-gold);
+  color: #fff3cc;
+  background: linear-gradient(180deg, #4b2d18, #2d1a0d);
+}
+
+.nav-wallet-btn:hover:not(:disabled) {
+  border-color: #ffe28a;
+  background: linear-gradient(180deg, #623b1f, #3b2211);
+}
+
+.wallet-notice-banner {
+  max-width: 1180px;
+  margin: 10px auto 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1.5px solid #8a602e;
+  background: rgba(45, 27, 15, 0.94);
+  color: var(--text-main);
+  font-size: 0.88rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.wallet-notice-banner a {
+  color: var(--lantern-gold);
+  font-weight: 700;
+}
+
+.byok-saved-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed rgba(196, 146, 86, 0.35);
+}
+
+.byok-wallet-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px dashed rgba(242, 189, 89, 0.55);
+  background: rgba(33, 21, 13, 0.78);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.byok-saved-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1.5px solid rgba(101, 219, 157, 0.45);
+  background: rgba(17, 38, 29, 0.75);
+}
+
+.byok-saved-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.byok-saved-meta strong {
+  color: #e8ffef;
+  font-size: 0.92rem;
+}
+
+.byok-saved-meta span {
+  color: #a6d6be;
+  font-size: 0.8rem;
+}
+
+.byok-saved-actions,
+.byok-action-cluster {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.btn-inline-danger {
+  background: rgba(88, 24, 20, 0.85);
+  border: 1px solid #c95c50;
+  color: #ffd6d0;
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-family: var(--font-accent);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-inline-danger:hover:not(:disabled) {
+  background: rgba(120, 32, 26, 0.95);
+}
+
 /* --- Reduced Motion --- */
 @media (prefers-reduced-motion: reduce) {
   *,

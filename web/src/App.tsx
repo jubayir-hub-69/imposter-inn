@@ -17,18 +17,29 @@ import {
 } from './data/content';
 import {
   createLiveMatch,
+  deletePlayerBYOKConfig,
   fetchApiLeaderboard,
   fetchApiReplayDetail,
   fetchApiReplays,
   fetchApiRoster,
   fetchAppConfig,
+  fetchPlayerBYOKConfigs,
   isFinishedReplayStatus,
+  logoutWalletSession,
+  savePlayerBYOKConfig,
+  savePlayerSeatPrefs,
   type ApiLeaderboardData,
   type ApiReplaySummary,
   type PublicAppConfig,
 } from './engine/api';
+import {
+  connectAndSignInWithAdena,
+  shortGnoAddress,
+  subscribeAdenaAccountChange,
+} from './engine/adena';
 import { tavernAudio } from './engine/sound';
 import type {
+  BYOKProviderId,
   BYOKProviderMeta,
   HouseModelOption,
   HouseProviderId,
@@ -36,8 +47,11 @@ import type {
   MatchMode,
   MatchStatus,
   PersonalityMeta,
+  PlayerSeatPref,
+  SavedBYOKConfig,
   ScreenName,
   SeatSelection,
+  WalletAuthState,
 } from './engine/types';
 
 function defaultHouseSeats(models: HouseModelOption[]): SeatSelection[] {
@@ -45,6 +59,39 @@ function defaultHouseSeats(models: HouseModelOption[]): SeatSelection[] {
     source: 'house',
     agentId: models[idx % models.length]?.id || '',
   }));
+}
+
+function seatFromSavedConfig(cfg: SavedBYOKConfig): SeatSelection {
+  return {
+    source: 'byok',
+    byokConfigId: cfg.id,
+    keyHint: cfg.keyHint,
+    provider: cfg.provider,
+    modelId: cfg.modelId,
+    modelLabel: cfg.modelLabel,
+    apiKey: '',
+    customModel: cfg.customModel,
+    customValidated: cfg.customValidated,
+  };
+}
+
+function hydrateSeatsFromPrefs(
+  prefs: PlayerSeatPref[],
+  configs: SavedBYOKConfig[],
+  validHouseModels: HouseModelOption[],
+): SeatSelection[] | null {
+  if (!Array.isArray(prefs) || prefs.length !== 4) return null;
+  return prefs.map((pref, idx) => {
+    if (pref.source === 'byok' && pref.byokConfigId) {
+      const found = configs.find((c) => c.id === pref.byokConfigId);
+      if (found) return seatFromSavedConfig(found);
+    }
+    const houseMatch = validHouseModels.find((m) => m.id === pref.agentId);
+    return {
+      source: 'house',
+      agentId: houseMatch?.id || validHouseModels[idx % validHouseModels.length]?.id || '',
+    };
+  });
 }
 
 export function App() {
@@ -81,6 +128,16 @@ export function App() {
   const [muted, setMuted] = useState(() => tavernAudio.isMuted());
 
   const [appConfig, setAppConfig] = useState<PublicAppConfig | null>(null);
+  const [walletAuth, setWalletAuth] = useState<WalletAuthState>({
+    provider: 'adena',
+    authenticated: false,
+    walletAddress: '',
+  });
+  const [savedBYOKConfigs, setSavedBYOKConfigs] = useState<SavedBYOKConfig[]>([]);
+  const [walletBusy, setWalletBusy] = useState(false);
+  const [walletNotice, setWalletNotice] = useState<{ text: string; installLink?: boolean } | null>(
+    null,
+  );
   const [apiLeaderboard, setApiLeaderboard] = useState<ApiLeaderboardData | null>(null);
   const [apiReplays, setApiReplays] = useState<ApiReplaySummary[]>([]);
   const [loadingInitial, setLoadingInitial] = useState<boolean>(true);
@@ -140,11 +197,40 @@ export function App() {
         });
       }
     }
+    const resolvedHouseModels =
+      roster && roster.models.length > 0
+        ? roster.models
+        : HOUSE_MODELS_BY_PROVIDER[cfg?.houseProvider || 'groq'];
+
     if (roster) {
       applyHouseCatalog(roster.houseProvider, roster.models);
     } else if (cfg?.houseProvider) {
       applyHouseCatalog(cfg.houseProvider, HOUSE_MODELS_BY_PROVIDER[cfg.houseProvider]);
     }
+
+    if (cfg?.walletAuth?.authenticated && cfg.walletAuth.walletAddress) {
+      setWalletAuth({
+        provider: 'adena',
+        authenticated: true,
+        walletAddress: cfg.walletAuth.walletAddress,
+      });
+      const playerBYOK = await fetchPlayerBYOKConfigs();
+      if (playerBYOK.ok) {
+        setSavedBYOKConfigs(playerBYOK.configs);
+        const hydrated = hydrateSeatsFromPrefs(
+          playerBYOK.seatPrefs,
+          playerBYOK.configs,
+          resolvedHouseModels,
+        );
+        if (hydrated) {
+          setSeats(hydrated);
+        }
+      }
+    } else {
+      setWalletAuth({ provider: 'adena', authenticated: false, walletAddress: '' });
+      setSavedBYOKConfigs([]);
+    }
+
     if (board) setApiLeaderboard(board);
     if (reps) setApiReplays(reps);
     setLoadingInitial(false);
@@ -159,6 +245,29 @@ export function App() {
   useEffect(() => {
     void refreshLiveData();
   }, [refreshLiveData]);
+
+  // Listen for Adena account switches so saved BYOK profiles never bleed across accounts.
+  useEffect(() => {
+    const subscribed = subscribeAdenaAccountChange((nextAddress) => {
+      const clean = (nextAddress || '').trim();
+      if (walletAuth.authenticated && clean && clean !== walletAuth.walletAddress) {
+        void logoutWalletSession();
+        setWalletAuth({ provider: 'adena', authenticated: false, walletAddress: '' });
+        setSavedBYOKConfigs([]);
+        setSeats((prev) =>
+          prev.map((s, idx) =>
+            s.source === 'byok' && s.byokConfigId
+              ? { source: 'house', agentId: houseModels[idx % houseModels.length]?.id || '' }
+              : s,
+          ),
+        );
+        setWalletNotice({
+          text: `Adena switched to ${shortGnoAddress(clean)}. Click Connect Adena to sign in with this account and load its saved BYOK configurations.`,
+        });
+      }
+    });
+    void subscribed;
+  }, [walletAuth.authenticated, walletAuth.walletAddress, houseModels]);
 
   // While live chain RPC is reconnecting in the background, gently re-check /api/config every 15s.
   useEffect(() => {
@@ -200,10 +309,139 @@ export function App() {
     [refreshBoardAndReplays],
   );
 
-  const handleUpdateSeat = useCallback((seatIdx: number, next: SeatSelection) => {
-    setDealBlocked(null);
-    setSeats((prev) => prev.map((s, i) => (i === seatIdx ? next : s)));
-  }, []);
+  const handleConnectWallet = useCallback(async () => {
+    setWalletBusy(true);
+    setWalletNotice(null);
+    const res = await connectAndSignInWithAdena();
+    setWalletBusy(false);
+
+    if (!res.ok || !res.walletAddress || !res.verifyResult) {
+      setWalletNotice({
+        text: res.error || 'Could not authenticate with Adena wallet.',
+        installLink: Boolean(res.notInstalled),
+      });
+      return;
+    }
+
+    const configs = res.verifyResult.byokConfigs ?? [];
+    const prefs = res.verifyResult.seatPrefs ?? [];
+    setWalletAuth({
+      provider: 'adena',
+      authenticated: true,
+      walletAddress: res.walletAddress,
+    });
+    setSavedBYOKConfigs(configs);
+    const hydrated = hydrateSeatsFromPrefs(prefs, configs, houseModels);
+    if (hydrated) {
+      setSeats(hydrated);
+    }
+    setWalletNotice({
+      text: `Signed in with Adena (${shortGnoAddress(res.walletAddress)}). Saved BYOK configurations are now synced to your Gno.land identity.`,
+    });
+  }, [houseModels]);
+
+  const handleDisconnectWallet = useCallback(async () => {
+    setWalletBusy(true);
+    await logoutWalletSession();
+    setWalletBusy(false);
+    setWalletAuth({ provider: 'adena', authenticated: false, walletAddress: '' });
+    setSavedBYOKConfigs([]);
+    setSeats((prev) =>
+      prev.map((s, idx) =>
+        s.source === 'byok' && s.byokConfigId
+          ? { source: 'house', agentId: houseModels[idx % houseModels.length]?.id || '' }
+          : s,
+      ),
+    );
+    setWalletNotice({ text: 'Disconnected Adena wallet session.' });
+  }, [houseModels]);
+
+  const handleSaveBYOKConfig = useCallback(
+    async (
+      seatIdx: number,
+      payload: {
+        id?: string;
+        label?: string;
+        provider: BYOKProviderId;
+        modelId: string;
+        modelLabel?: string;
+        apiKey?: string;
+        customModel: boolean;
+        customValidated: boolean;
+      },
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const res = await savePlayerBYOKConfig(payload);
+      if (!res.ok || !res.config) {
+        return { ok: false, error: res.error || 'Failed to save BYOK configuration.' };
+      }
+      const saved = res.config;
+      setSavedBYOKConfigs((prev) => {
+        const rest = prev.filter((c) => c.id !== saved.id);
+        return [saved, ...rest];
+      });
+      setSeats((prev) => {
+        const nextSeats = prev.map((s, idx) => {
+          if (idx === seatIdx || (s.source === 'byok' && s.byokConfigId === saved.id)) {
+            return seatFromSavedConfig(saved);
+          }
+          return s;
+        });
+        if (walletAuth.authenticated) {
+          void savePlayerSeatPrefs(nextSeats);
+        }
+        return nextSeats;
+      });
+      return { ok: true };
+    },
+    [walletAuth.authenticated],
+  );
+
+  const handleDeleteBYOKConfig = useCallback(
+    async (configId: string): Promise<{ ok: boolean; error?: string }> => {
+      const res = await deletePlayerBYOKConfig(configId);
+      if (!res.ok) {
+        return { ok: false, error: res.error || 'Failed to delete BYOK configuration.' };
+      }
+      setSavedBYOKConfigs((prev) => prev.filter((c) => c.id !== configId));
+      const defaultProvider = byokProviders[0] ?? DEFAULT_BYOK_PROVIDERS[0];
+      const firstModel = defaultProvider.models[0];
+      setSeats((prev) => {
+        const nextSeats: SeatSelection[] = prev.map((s) =>
+          s.source === 'byok' && s.byokConfigId === configId
+            ? {
+                source: 'byok',
+                provider: defaultProvider.id,
+                modelId: firstModel?.id || '',
+                modelLabel: firstModel?.label || '',
+                apiKey: '',
+                customModel: false,
+                customValidated: false,
+              }
+            : s,
+        );
+        if (walletAuth.authenticated) {
+          void savePlayerSeatPrefs(nextSeats);
+        }
+        return nextSeats;
+      });
+      return { ok: true };
+    },
+    [byokProviders, walletAuth.authenticated],
+  );
+
+  const handleUpdateSeat = useCallback(
+    (seatIdx: number, next: SeatSelection) => {
+      setDealBlocked(null);
+      setSeats((prev) => {
+        const nextSeats = prev.map((s, i) => (i === seatIdx ? next : s));
+        if (walletAuth.authenticated) {
+          void savePlayerSeatPrefs(nextSeats);
+        }
+        return nextSeats;
+      });
+    },
+    [walletAuth.authenticated],
+  );
 
   const handleRandomFourHouse = useCallback(() => {
     setDealBlocked(null);
@@ -212,34 +450,42 @@ export function App() {
       const j = Math.floor(Math.random() * (i + 1));
       [pool[i], pool[j]] = [pool[j], pool[i]];
     }
-    setSeats(
-      [0, 1, 2, 3].map((idx) => ({
-        source: 'house',
-        agentId: pool[idx % pool.length]?.id || '',
-      })),
-    );
-  }, [houseModels]);
+    const nextSeats: SeatSelection[] = [0, 1, 2, 3].map((idx) => ({
+      source: 'house',
+      agentId: pool[idx % pool.length]?.id || '',
+    }));
+    setSeats(nextSeats);
+    if (walletAuth.authenticated) {
+      void savePlayerSeatPrefs(nextSeats);
+    }
+  }, [houseModels, walletAuth.authenticated]);
 
   const handleSwitchAllToBYOK = useCallback(() => {
     setDealBlocked(null);
     const defaultProvider = byokProviders[0] ?? DEFAULT_BYOK_PROVIDERS[0];
     const firstModel = defaultProvider.models[0];
-    setSeats((prev) =>
-      prev.map((s) =>
-        s.source === 'byok'
-          ? s
-          : {
-              source: 'byok',
-              provider: defaultProvider.id,
-              modelId: firstModel?.id || '',
-              modelLabel: firstModel?.label || '',
-              apiKey: '',
-              customModel: false,
-              customValidated: false,
-            },
-      ),
-    );
-  }, [byokProviders]);
+    setSeats((prev) => {
+      const nextSeats: SeatSelection[] = prev.map((s, idx) => {
+        if (s.source === 'byok') return s;
+        if (walletAuth.authenticated && savedBYOKConfigs.length > 0) {
+          return seatFromSavedConfig(savedBYOKConfigs[idx % savedBYOKConfigs.length]);
+        }
+        return {
+          source: 'byok',
+          provider: defaultProvider.id,
+          modelId: firstModel?.id || '',
+          modelLabel: firstModel?.label || '',
+          apiKey: '',
+          customModel: false,
+          customValidated: false,
+        };
+      });
+      if (walletAuth.authenticated) {
+        void savePlayerSeatPrefs(nextSeats);
+      }
+      return nextSeats;
+    });
+  }, [byokProviders, walletAuth.authenticated, savedBYOKConfigs]);
 
   const handleHouseProviderChanged = useCallback(
     async (next: HouseProviderId, readyMap?: Record<HouseProviderId, boolean>) => {
@@ -404,6 +650,31 @@ export function App() {
               Settings
             </button>
 
+            {walletAuth.authenticated ? (
+              <div className="nav-wallet-group">
+                <span className="nav-wallet-pill" title={walletAuth.walletAddress}>
+                  Adena: {shortGnoAddress(walletAuth.walletAddress)}
+                </span>
+                <button
+                  type="button"
+                  className="nav-link-btn nav-wallet-logout"
+                  disabled={walletBusy}
+                  onClick={() => void handleDisconnectWallet()}
+                >
+                  Disconnect
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="nav-link-btn nav-wallet-btn"
+                disabled={walletBusy}
+                onClick={() => void handleConnectWallet()}
+              >
+                {walletBusy ? 'Signing...' : 'Connect Adena'}
+              </button>
+            )}
+
             <button
               type="button"
               className="btn-tavern-icon"
@@ -417,6 +688,29 @@ export function App() {
         </nav>
       )}
 
+      {screen !== 'match' && walletNotice && (
+        <div className="wallet-notice-banner" role="status" aria-live="polite">
+          <span>
+            {walletNotice.text}
+            {walletNotice.installLink && (
+              <>
+                {' '}
+                <a href="https://adena.app/" target="_blank" rel="noopener noreferrer">
+                  Get Adena Wallet -&gt;
+                </a>
+              </>
+            )}
+          </span>
+          <button
+            type="button"
+            className="btn-inline-toggle"
+            onClick={() => setWalletNotice(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <main className={screen === 'match' ? 'main-match' : 'main-tavern'}>
         {screen === 'home' && (
           <HomeScreen
@@ -425,6 +719,9 @@ export function App() {
             houseModels={houseModels}
             byokProviders={byokProviders}
             personalities={personalities}
+            walletAuth={walletAuth}
+            walletBusy={walletBusy}
+            savedBYOKConfigs={savedBYOKConfigs}
             mode={mode}
             detective={detective}
             apiReplays={apiReplays}
@@ -435,6 +732,9 @@ export function App() {
             replayError={replayError}
             isDealing={isDealing}
             onUpdateSeat={handleUpdateSeat}
+            onConnectWallet={() => void handleConnectWallet()}
+            onSaveBYOKConfig={handleSaveBYOKConfig}
+            onDeleteBYOKConfig={handleDeleteBYOKConfig}
             onRandomFourHouse={handleRandomFourHouse}
             onSwitchAllToBYOK={handleSwitchAllToBYOK}
             onModeChange={(m) => {

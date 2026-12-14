@@ -21,9 +21,12 @@ import type {
   HouseProviderId,
   MatchMode,
   PersonalityMeta,
+  SavedBYOKConfig,
   ScreenName,
   SeatSelection,
+  WalletAuthState,
 } from '../engine/types';
+import { shortGnoAddress } from '../engine/adena';
 
 interface HomeScreenProps {
   seats: SeatSelection[];
@@ -31,6 +34,9 @@ interface HomeScreenProps {
   houseModels: HouseModelOption[];
   byokProviders: BYOKProviderMeta[];
   personalities: PersonalityMeta[];
+  walletAuth: WalletAuthState;
+  walletBusy: boolean;
+  savedBYOKConfigs: SavedBYOKConfig[];
   mode: MatchMode;
   detective: boolean;
   apiReplays: ApiReplaySummary[];
@@ -41,6 +47,21 @@ interface HomeScreenProps {
   replayError: string | null;
   isDealing: boolean;
   onUpdateSeat: (seatIdx: number, next: SeatSelection) => void;
+  onConnectWallet: () => void;
+  onSaveBYOKConfig: (
+    seatIdx: number,
+    payload: {
+      id?: string;
+      label?: string;
+      provider: BYOKProviderId;
+      modelId: string;
+      modelLabel?: string;
+      apiKey?: string;
+      customModel: boolean;
+      customValidated: boolean;
+    },
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteBYOKConfig: (configId: string) => Promise<{ ok: boolean; error?: string }>;
   onRandomFourHouse: () => void;
   onSwitchAllToBYOK: () => void;
   onModeChange: (mode: MatchMode) => void;
@@ -53,15 +74,22 @@ interface HomeScreenProps {
 }
 
 const CUSTOM_MODEL_SENTINEL = '__custom__';
+const NEW_SAVED_PROFILE_SENTINEL = '__new__';
 
 interface SeatBuilderCardProps {
   seatIdx: number;
   seat: SeatSelection;
   houseModels: HouseModelOption[];
   byokProviders: BYOKProviderMeta[];
+  walletAuth: WalletAuthState;
+  walletBusy: boolean;
+  savedBYOKConfigs: SavedBYOKConfig[];
   backendConnected: boolean;
   houseKeyReady: boolean;
   onChange: (next: SeatSelection) => void;
+  onConnectWallet: () => void;
+  onSaveBYOKConfig: HomeScreenProps['onSaveBYOKConfig'];
+  onDeleteBYOKConfig: HomeScreenProps['onDeleteBYOKConfig'];
 }
 
 function SeatBuilderCard({
@@ -69,20 +97,45 @@ function SeatBuilderCard({
   seat,
   houseModels,
   byokProviders,
+  walletAuth,
+  walletBusy,
+  savedBYOKConfigs,
   backendConnected,
   houseKeyReady,
   onChange,
+  onConnectWallet,
+  onSaveBYOKConfig,
+  onDeleteBYOKConfig,
 }: SeatBuilderCardProps) {
   const [showKey, setShowKey] = useState(false);
   const [customDraft, setCustomDraft] = useState(seat.customModel ? seat.modelId || '' : '');
+  const [editingSavedId, setEditingSavedId] = useState<string | null>(null);
+  const [creatingNewSaved, setCreatingNewSaved] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [deletingProfile, setDeletingProfile] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testFeedback, setTestFeedback] = useState<{
     kind: 'ok' | 'err';
     text: string;
     testedKey?: string;
+    testedConfigId?: string;
     testedModel?: string;
     testedProvider?: string;
   } | null>(null);
+
+  const activeSavedConfig = seat.byokConfigId
+    ? savedBYOKConfigs.find((c) => c.id === seat.byokConfigId) ?? null
+    : null;
+  const editingConfig = editingSavedId
+    ? savedBYOKConfigs.find((c) => c.id === editingSavedId) ?? null
+    : null;
+
+  const showSavedSummary =
+    seat.source === 'byok' &&
+    walletAuth.authenticated &&
+    Boolean(activeSavedConfig) &&
+    !editingSavedId &&
+    !creatingNewSaved;
 
   const activeProvider: BYOKProviderMeta =
     byokProviders.find((p) => p.id === seat.provider) ?? byokProviders[0] ?? DEFAULT_BYOK_PROVIDERS[0];
@@ -90,21 +143,85 @@ function SeatBuilderCard({
   const isCustomMode = Boolean(seat.customModel);
   const effectiveModelId = isCustomMode ? customDraft.trim() : seat.modelId || activeProvider.models[0]?.id || '';
   const apiKeyTrimmed = (seat.apiKey || '').trim();
+  const canReuseExistingKey = Boolean(editingConfig && editingConfig.provider === activeProvider.id);
+  const hasKeyOrSavedRef = Boolean(apiKeyTrimmed || canReuseExistingKey);
 
   const currentTestMatches =
     testFeedback?.kind === 'ok' &&
     testFeedback.testedProvider === activeProvider.id &&
-    testFeedback.testedKey === apiKeyTrimmed &&
-    testFeedback.testedModel === effectiveModelId;
+    testFeedback.testedModel === effectiveModelId &&
+    (apiKeyTrimmed
+      ? testFeedback.testedKey === apiKeyTrimmed
+      : Boolean(canReuseExistingKey && testFeedback.testedConfigId === editingConfig?.id));
+
+  const applySavedConfigToSeat = (cfg: SavedBYOKConfig) => {
+    setEditingSavedId(null);
+    setCreatingNewSaved(false);
+    setTestFeedback(null);
+    setCustomDraft(cfg.customModel ? cfg.modelId : '');
+    onChange({
+      source: 'byok',
+      byokConfigId: cfg.id,
+      keyHint: cfg.keyHint,
+      provider: cfg.provider,
+      modelId: cfg.modelId,
+      modelLabel: cfg.modelLabel,
+      apiKey: '',
+      customModel: cfg.customModel,
+      customValidated: cfg.customValidated,
+    });
+  };
+
+  const startNewSavedDraft = () => {
+    const p = byokProviders[0] ?? DEFAULT_BYOK_PROVIDERS[0];
+    const m = p.models[0];
+    setEditingSavedId(null);
+    setCreatingNewSaved(true);
+    setCustomDraft('');
+    setTestFeedback(null);
+    onChange({
+      source: 'byok',
+      byokConfigId: undefined,
+      keyHint: undefined,
+      provider: p.id,
+      modelId: m?.id || '',
+      modelLabel: m?.label || '',
+      apiKey: '',
+      customModel: false,
+      customValidated: false,
+    });
+  };
+
+  const startEditSavedConfig = (cfg: SavedBYOKConfig) => {
+    setEditingSavedId(cfg.id);
+    setCreatingNewSaved(false);
+    setCustomDraft(cfg.customModel ? cfg.modelId : '');
+    setTestFeedback(null);
+    onChange({
+      source: 'byok',
+      byokConfigId: cfg.id,
+      keyHint: cfg.keyHint,
+      provider: cfg.provider,
+      modelId: cfg.modelId,
+      modelLabel: cfg.modelLabel,
+      apiKey: '',
+      customModel: cfg.customModel,
+      customValidated: cfg.customValidated,
+    });
+  };
 
   const switchSource = (nextSource: 'house' | 'byok') => {
     setTestFeedback(null);
+    setEditingSavedId(null);
+    setCreatingNewSaved(false);
     if (nextSource === 'house') {
       const def = houseModels[seatIdx % houseModels.length] ?? houseModels[0];
       onChange({
         source: 'house',
         agentId: def?.id || '',
       });
+    } else if (walletAuth.authenticated && savedBYOKConfigs.length > 0) {
+      applySavedConfigToSeat(savedBYOKConfigs[0]);
     } else {
       const p = byokProviders[0] ?? DEFAULT_BYOK_PROVIDERS[0];
       const m = p.models[0];
@@ -118,6 +235,17 @@ function SeatBuilderCard({
         customModel: false,
         customValidated: false,
       });
+    }
+  };
+
+  const handleSavedProfileSelect = (val: string) => {
+    if (val === NEW_SAVED_PROFILE_SENTINEL) {
+      startNewSavedDraft();
+      return;
+    }
+    const found = savedBYOKConfigs.find((c) => c.id === val);
+    if (found) {
+      applySavedConfigToSeat(found);
     }
   };
 
@@ -181,12 +309,21 @@ function SeatBuilderCard({
     });
   };
 
-  const handleTestConnection = async () => {
-    if (!apiKeyTrimmed) {
+  const handleTestConnection = async (savedOverride?: SavedBYOKConfig) => {
+    const provToTest = savedOverride ? savedOverride.provider : activeProvider.id;
+    const modelToTest = savedOverride ? savedOverride.modelId : effectiveModelId;
+    const keyToTest = savedOverride ? '' : apiKeyTrimmed;
+    const cfgIdToTest = savedOverride
+      ? savedOverride.id
+      : !keyToTest && canReuseExistingKey
+        ? editingConfig?.id
+        : undefined;
+
+    if (!keyToTest && !cfgIdToTest) {
       setTestFeedback({ kind: 'err', text: 'Paste an API key before testing.' });
       return;
     }
-    if (!effectiveModelId) {
+    if (!modelToTest) {
       setTestFeedback({ kind: 'err', text: 'Enter a model ID to test.' });
       return;
     }
@@ -199,16 +336,17 @@ function SeatBuilderCard({
     }
     setTesting(true);
     setTestFeedback(null);
-    const res = await testBYOKConnection(activeProvider.id, apiKeyTrimmed, effectiveModelId);
+    const res = await testBYOKConnection(provToTest, keyToTest, modelToTest, cfgIdToTest);
     setTesting(false);
 
     if (res.ok) {
       setTestFeedback({
         kind: 'ok',
-        text: res.message || `Verified ${effectiveModelId} in ${res.latencyMs ?? 0}ms.`,
-        testedProvider: activeProvider.id,
-        testedKey: apiKeyTrimmed,
-        testedModel: effectiveModelId,
+        text: res.message || `Verified ${modelToTest} in ${res.latencyMs ?? 0}ms.`,
+        testedProvider: provToTest,
+        testedKey: keyToTest,
+        testedConfigId: cfgIdToTest,
+        testedModel: modelToTest,
       });
     } else {
       setTestFeedback({
@@ -232,27 +370,84 @@ function SeatBuilderCard({
     });
   };
 
+  const canSaveToWallet =
+    walletAuth.authenticated &&
+    backendConnected &&
+    Boolean(effectiveModelId) &&
+    hasKeyOrSavedRef &&
+    (!isCustomMode || currentTestMatches || Boolean(seat.customValidated && editingConfig?.modelId === effectiveModelId));
+
+  const handleSaveToWallet = async () => {
+    if (!canSaveToWallet) return;
+    setSavingProfile(true);
+    setTestFeedback(null);
+    const presetFound = activeProvider.models.find((m) => m.id === effectiveModelId);
+    const res = await onSaveBYOKConfig(seatIdx, {
+      id: editingConfig?.id,
+      provider: activeProvider.id,
+      modelId: effectiveModelId,
+      modelLabel: presetFound?.label || effectiveModelId,
+      apiKey: apiKeyTrimmed || undefined,
+      customModel: isCustomMode,
+      customValidated: !isCustomMode || currentTestMatches || Boolean(seat.customValidated),
+    });
+    setSavingProfile(false);
+    if (res.ok) {
+      setEditingSavedId(null);
+      setCreatingNewSaved(false);
+      setTestFeedback({
+        kind: 'ok',
+        text: `Saved ${presetFound?.label || effectiveModelId} encrypted to your Adena wallet profile.`,
+      });
+    } else {
+      setTestFeedback({
+        kind: 'err',
+        text: res.error || 'Failed to save BYOK configuration.',
+      });
+    }
+  };
+
+  const handleDeleteSaved = async (cfg: SavedBYOKConfig) => {
+    setDeletingProfile(true);
+    setTestFeedback(null);
+    const res = await onDeleteBYOKConfig(cfg.id);
+    setDeletingProfile(false);
+    if (!res.ok) {
+      setTestFeedback({
+        kind: 'err',
+        text: res.error || 'Failed to delete saved BYOK configuration.',
+      });
+    } else {
+      setEditingSavedId(null);
+      setCreatingNewSaved(false);
+    }
+  };
+
   const selectedHouse = houseModels.find((m) => m.id === seat.agentId) ?? houseModels[0];
 
   const isSeatReady =
     seat.source === 'house'
       ? Boolean(selectedHouse) && (!backendConnected || houseKeyReady)
-      : Boolean(
-          apiKeyTrimmed &&
-            seat.modelId &&
-            (!seat.customModel || seat.customValidated),
-        );
+      : showSavedSummary
+        ? true
+        : Boolean(
+            apiKeyTrimmed &&
+              seat.modelId &&
+              (!seat.customModel || seat.customValidated),
+          );
 
   const seatStatusLabel =
     seat.source === 'house'
       ? backendConnected && !houseKeyReady
         ? 'House Key Not Set'
         : 'Ready'
-      : isSeatReady
-        ? 'Ready'
-        : seat.customModel
-          ? 'Test & Save'
-          : 'Needs Key';
+      : showSavedSummary
+        ? 'Saved & Ready'
+        : isSeatReady
+          ? 'Ready'
+          : seat.customModel
+            ? 'Test & Save'
+            : 'Needs Key';
 
   return (
     <div className={`seat-config-card ${seat.source === 'byok' ? 'seat-config-byok' : ''}`}>
@@ -327,137 +522,260 @@ function SeatBuilderCard({
         </div>
       ) : (
         <div className="seat-form-body">
-          {/* Step 1: Choose Provider (strictly the 7 allowed; no custom endpoints) */}
-          <div className="field-group">
-            <label htmlFor={`seat-prov-${seatIdx}`} className="field-label">
-              1. Provider
-            </label>
-            <select
-              id={`seat-prov-${seatIdx}`}
-              name={`seat_${seatIdx}_provider`}
-              className="tavern-select"
-              value={activeProvider.id}
-              onChange={(e) => handleProviderChange(e.target.value as BYOKProviderId)}
-            >
-              {byokProviders.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Step 2: Paste API Key */}
-          <div className="field-group">
-            <div className="field-label-row">
-              <label htmlFor={`seat-key-${seatIdx}`} className="field-label">
-                2. API Key
+          {/* Adena Wallet Authenticated Profile Binding */}
+          {walletAuth.authenticated ? (
+            <div className="byok-saved-bar">
+              <label htmlFor={`seat-saved-${seatIdx}`} className="field-label">
+                Saved BYOK Profile ({shortGnoAddress(walletAuth.walletAddress)})
               </label>
-              <button
-                type="button"
-                className="btn-inline-toggle"
-                aria-pressed={showKey}
-                onClick={() => setShowKey((s) => !s)}
+              <select
+                id={`seat-saved-${seatIdx}`}
+                name={`seat_${seatIdx}_saved_byok`}
+                className="tavern-select"
+                value={
+                  showSavedSummary && activeSavedConfig
+                    ? activeSavedConfig.id
+                    : NEW_SAVED_PROFILE_SENTINEL
+                }
+                onChange={(e) => handleSavedProfileSelect(e.target.value)}
               >
-                {showKey ? 'Hide' : 'Show'}
-              </button>
-            </div>
-            <input
-              id={`seat-key-${seatIdx}`}
-              name={`seat_${seatIdx}_apikey`}
-              type={showKey ? 'text' : 'password'}
-              className="tavern-input"
-              value={seat.apiKey || ''}
-              onChange={(e) => handleKeyChange(e.target.value)}
-              placeholder={activeProvider.keyPlaceholder}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              required
-            />
-          </div>
-
-          {/* Step 3: Choose Model (preselected affordable/free OR validated custom model ID) */}
-          <div className="field-group">
-            <label htmlFor={`seat-model-${seatIdx}`} className="field-label">
-              3. Model
-            </label>
-            <select
-              id={`seat-model-${seatIdx}`}
-              name={`seat_${seatIdx}_model`}
-              className="tavern-select"
-              value={isCustomMode ? CUSTOM_MODEL_SENTINEL : seat.modelId || activeProvider.models[0]?.id || ''}
-              onChange={(e) => handleModelSelect(e.target.value)}
-            >
-              {activeProvider.models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                  {m.priceNote ? ` (${m.priceNote})` : ''}
+                {savedBYOKConfigs.map((cfg) => (
+                  <option key={cfg.id} value={cfg.id}>
+                    {cfg.label} ({cfg.keyHint})
+                  </option>
+                ))}
+                <option value={NEW_SAVED_PROFILE_SENTINEL}>
+                  {savedBYOKConfigs.length > 0
+                    ? '+ Add new saved BYOK key / model...'
+                    : '+ Add first saved BYOK key / model'}
                 </option>
-              ))}
-              {activeProvider.supportsCustomModel && (
-                <option value={CUSTOM_MODEL_SENTINEL}>Custom model ID...</option>
-              )}
-            </select>
-          </div>
-
-          {/* Custom Model ID + Mandatory Test Connection Before Saving */}
-          {isCustomMode ? (
-            <div className="custom-model-box">
-              <label htmlFor={`seat-custom-${seatIdx}`} className="field-label">
-                Custom Model ID
-              </label>
-              <input
-                id={`seat-custom-${seatIdx}`}
-                type="text"
-                className="tavern-input"
-                value={customDraft}
-                onChange={(e) => handleCustomDraftChange(e.target.value)}
-                placeholder={`e.g. ${activeProvider.models[0]?.id || 'model-id'}`}
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-              />
-              <div className="custom-model-actions">
-                <button
-                  type="button"
-                  className="btn-tavern-secondary btn-compact"
-                  disabled={testing || !apiKeyTrimmed || !effectiveModelId}
-                  onClick={() => void handleTestConnection()}
-                >
-                  {testing ? 'Testing...' : 'Test Connection'}
-                </button>
-                <button
-                  type="button"
-                  className="btn-tavern-primary btn-compact"
-                  disabled={!currentTestMatches || seat.customValidated}
-                  onClick={handleSaveCustomModel}
-                >
-                  {seat.customValidated ? 'Saved' : 'Save Model'}
-                </button>
-              </div>
-              {seat.customValidated && (
-                <p className="custom-saved-pill" role="status">
-                  Validated &amp; saved: {seat.modelId} (BYOK)
-                </p>
-              )}
+              </select>
             </div>
           ) : (
-            <div className="byok-optional-test-row">
+            <div className="byok-wallet-prompt">
+              <span>Sign in with Adena to save encrypted BYOK keys across refreshes and reconnects.</span>
               <button
                 type="button"
-                className="btn-inline-test"
-                disabled={testing || !apiKeyTrimmed}
-                onClick={() => void handleTestConnection()}
+                className="btn-tavern-small"
+                disabled={walletBusy}
+                onClick={onConnectWallet}
               >
-                {testing ? 'Testing...' : 'Test Connection'}
+                {walletBusy ? 'Signing...' : 'Connect Adena'}
               </button>
-              <span className="byok-board-preview">
-                Board: {seat.modelLabel || effectiveModelId} (BYOK)
-              </span>
             </div>
+          )}
+
+          {showSavedSummary && activeSavedConfig ? (
+            <div className="byok-saved-summary">
+              <div className="byok-saved-meta">
+                <strong>
+                  {activeSavedConfig.modelLabel || activeSavedConfig.modelId} (BYOK)
+                </strong>
+                <span>
+                  Provider: {byokProviders.find((p) => p.id === activeSavedConfig.provider)?.name || activeSavedConfig.provider}{' '}
+                  | Encrypted key {activeSavedConfig.keyHint}
+                </span>
+              </div>
+              <div className="byok-saved-actions">
+                <button
+                  type="button"
+                  className="btn-inline-test"
+                  disabled={testing}
+                  onClick={() => void handleTestConnection(activeSavedConfig)}
+                >
+                  {testing ? 'Testing...' : 'Test'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-inline-toggle"
+                  onClick={() => startEditSavedConfig(activeSavedConfig)}
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  className="btn-inline-danger"
+                  disabled={deletingProfile}
+                  onClick={() => void handleDeleteSaved(activeSavedConfig)}
+                >
+                  {deletingProfile ? 'Deleting...' : 'Delete'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Step 1: Choose Provider (strictly the 7 allowed; no custom endpoints) */}
+              <div className="field-group">
+                <label htmlFor={`seat-prov-${seatIdx}`} className="field-label">
+                  1. Provider
+                </label>
+                <select
+                  id={`seat-prov-${seatIdx}`}
+                  name={`seat_${seatIdx}_provider`}
+                  className="tavern-select"
+                  value={activeProvider.id}
+                  onChange={(e) => handleProviderChange(e.target.value as BYOKProviderId)}
+                >
+                  {byokProviders.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Step 2: Paste API Key */}
+              <div className="field-group">
+                <div className="field-label-row">
+                  <label htmlFor={`seat-key-${seatIdx}`} className="field-label">
+                    2. API Key
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-inline-toggle"
+                    aria-pressed={showKey}
+                    onClick={() => setShowKey((s) => !s)}
+                  >
+                    {showKey ? 'Hide' : 'Show'}
+                  </button>
+                </div>
+                <input
+                  id={`seat-key-${seatIdx}`}
+                  name={`seat_${seatIdx}_apikey`}
+                  type={showKey ? 'text' : 'password'}
+                  className="tavern-input"
+                  value={seat.apiKey || ''}
+                  onChange={(e) => handleKeyChange(e.target.value)}
+                  placeholder={
+                    canReuseExistingKey && editingConfig
+                      ? `Leave blank to keep saved key (${editingConfig.keyHint})`
+                      : activeProvider.keyPlaceholder
+                  }
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required={!canReuseExistingKey}
+                />
+              </div>
+
+              {/* Step 3: Choose Model (preselected affordable/free OR validated custom model ID) */}
+              <div className="field-group">
+                <label htmlFor={`seat-model-${seatIdx}`} className="field-label">
+                  3. Model
+                </label>
+                <select
+                  id={`seat-model-${seatIdx}`}
+                  name={`seat_${seatIdx}_model`}
+                  className="tavern-select"
+                  value={isCustomMode ? CUSTOM_MODEL_SENTINEL : seat.modelId || activeProvider.models[0]?.id || ''}
+                  onChange={(e) => handleModelSelect(e.target.value)}
+                >
+                  {activeProvider.models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                      {m.priceNote ? ` (${m.priceNote})` : ''}
+                    </option>
+                  ))}
+                  {activeProvider.supportsCustomModel && (
+                    <option value={CUSTOM_MODEL_SENTINEL}>Custom model ID...</option>
+                  )}
+                </select>
+              </div>
+
+              {/* Custom Model ID + Mandatory Test Connection Before Saving */}
+              {isCustomMode ? (
+                <div className="custom-model-box">
+                  <label htmlFor={`seat-custom-${seatIdx}`} className="field-label">
+                    Custom Model ID
+                  </label>
+                  <input
+                    id={`seat-custom-${seatIdx}`}
+                    type="text"
+                    className="tavern-input"
+                    value={customDraft}
+                    onChange={(e) => handleCustomDraftChange(e.target.value)}
+                    placeholder={`e.g. ${activeProvider.models[0]?.id || 'model-id'}`}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                  />
+                  <div className="custom-model-actions">
+                    <button
+                      type="button"
+                      className="btn-tavern-secondary btn-compact"
+                      disabled={testing || !hasKeyOrSavedRef || !effectiveModelId}
+                      onClick={() => void handleTestConnection()}
+                    >
+                      {testing ? 'Testing...' : 'Test Connection'}
+                    </button>
+                    {walletAuth.authenticated ? (
+                      <button
+                        type="button"
+                        className="btn-tavern-primary btn-compact"
+                        disabled={savingProfile || !canSaveToWallet}
+                        onClick={() => void handleSaveToWallet()}
+                      >
+                        {savingProfile ? 'Saving...' : 'Save to Wallet'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-tavern-primary btn-compact"
+                        disabled={!currentTestMatches || seat.customValidated}
+                        onClick={handleSaveCustomModel}
+                      >
+                        {seat.customValidated ? 'Saved' : 'Save Model'}
+                      </button>
+                    )}
+                  </div>
+                  {seat.customValidated && !walletAuth.authenticated && (
+                    <p className="custom-saved-pill" role="status">
+                      Validated &amp; saved: {seat.modelId} (BYOK)
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="byok-optional-test-row">
+                  <div className="byok-action-cluster">
+                    <button
+                      type="button"
+                      className="btn-inline-test"
+                      disabled={testing || !hasKeyOrSavedRef}
+                      onClick={() => void handleTestConnection()}
+                    >
+                      {testing ? 'Testing...' : 'Test Connection'}
+                    </button>
+                    {walletAuth.authenticated && (
+                      <button
+                        type="button"
+                        className="btn-tavern-primary btn-compact"
+                        disabled={savingProfile || !canSaveToWallet}
+                        onClick={() => void handleSaveToWallet()}
+                      >
+                        {savingProfile ? 'Saving...' : editingConfig ? 'Update Saved' : 'Save to Wallet'}
+                      </button>
+                    )}
+                    {walletAuth.authenticated && (editingSavedId || creatingNewSaved) && savedBYOKConfigs.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn-inline-toggle"
+                        onClick={() => {
+                          const restore = editingConfig ?? savedBYOKConfigs[0];
+                          if (restore) applySavedConfigToSeat(restore);
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                  <span className="byok-board-preview">
+                    Board: {seat.modelLabel || effectiveModelId} (BYOK)
+                  </span>
+                </div>
+              )}
+            </>
           )}
 
           {testFeedback && (
@@ -481,6 +799,9 @@ export function HomeScreen({
   houseModels,
   byokProviders,
   personalities,
+  walletAuth,
+  walletBusy,
+  savedBYOKConfigs,
   mode,
   detective,
   apiReplays,
@@ -491,6 +812,9 @@ export function HomeScreen({
   replayError,
   isDealing,
   onUpdateSeat,
+  onConnectWallet,
+  onSaveBYOKConfig,
+  onDeleteBYOKConfig,
   onRandomFourHouse,
   onSwitchAllToBYOK,
   onModeChange,
@@ -560,8 +884,16 @@ export function HomeScreen({
       const s = seats[i];
       if (!s) return `Seat ${i + 1} is not configured.`;
       if (s.source === 'byok') {
+        const hasSavedConfig = Boolean(
+          walletAuth.authenticated &&
+            s.byokConfigId &&
+            savedBYOKConfigs.some((c) => c.id === s.byokConfigId),
+        );
+        if (hasSavedConfig) {
+          continue;
+        }
         if (!(s.apiKey || '').trim()) {
-          return `Seat ${i + 1} (BYOK) needs an API key.`;
+          return `Seat ${i + 1} (BYOK) needs a saved wallet config or API key.`;
         }
         if (s.customModel && !s.customValidated) {
           return `Seat ${i + 1} custom model must pass Test Connection and be saved first.`;
@@ -574,7 +906,7 @@ export function HomeScreen({
       }
     }
     return null;
-  }, [seats]);
+  }, [seats, walletAuth.authenticated, savedBYOKConfigs]);
 
   const canDeal = !seatValidationError && !isDealing;
   // Only show a "Watch Replay" CTA when the server explicitly returned a non-empty replaySuggestion
@@ -729,16 +1061,23 @@ export function HomeScreen({
               seat={seat}
               houseModels={houseModels}
               byokProviders={byokProviders}
+              walletAuth={walletAuth}
+              walletBusy={walletBusy}
+              savedBYOKConfigs={savedBYOKConfigs}
               backendConnected={Boolean(appConfig)}
               houseKeyReady={activeHouseReady}
               onChange={(next) => onUpdateSeat(idx, next)}
+              onConnectWallet={onConnectWallet}
+              onSaveBYOKConfig={onSaveBYOKConfig}
+              onDeleteBYOKConfig={onDeleteBYOKConfig}
             />
           ))}
         </div>
 
         <p className="byok-security-footnote">
-          Server-side BYOK security: keys run strictly on our server for your match only — never
-          logged, never written on-chain, never saved to the database, and never echoed back.
+          Server-side BYOK security: sign in with Adena to store encrypted (AES-256-GCM) BYOK
+          configs under your Gno.land identity — keys are decrypted only in server memory for your
+          match and are never logged, written on-chain, or returned to the browser.
         </p>
 
         {/* Live Match Deal Notice (503 missing house key, 429 rate limit / kill switch, etc.) */}

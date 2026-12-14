@@ -13,8 +13,9 @@ type Config struct {
 	Port          int
 	PublicBaseURL string
 	AllowedOrigin string
-	SessionSecret string
-	AdminToken    string
+	SessionSecret     string
+	BYOKEncryptionKey string
+	AdminToken        string
 	LogLevel      string
 	DBPath        string
 
@@ -107,6 +108,7 @@ func Load(dotenvPath string) (*Config, error) {
 		PublicBaseURL:            envStr("PUBLIC_BASE_URL", "http://localhost:8080"),
 		AllowedOrigin:            envStr("ALLOWED_ORIGIN", "http://localhost:8080"),
 		SessionSecret:            envStr("SESSION_SECRET", ""),
+		BYOKEncryptionKey:        envStr("BYOK_ENCRYPTION_KEY", ""),
 		AdminToken:               envStr("ADMIN_TOKEN", ""),
 		LogLevel:                 envStr("LOG_LEVEL", "info"),
 		DBPath:                   envStr("DB_PATH", "./data/imposterinn.sqlite"),

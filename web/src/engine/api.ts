@@ -9,7 +9,10 @@ import type {
   MatchStatus,
   PersonalityLeaderboardEntry,
   PersonalityMeta,
+  PlayerSeatPref,
+  SavedBYOKConfig,
   SeatSelection,
+  WalletAuthState,
 } from './types';
 
 export interface PublicAppConfig {
@@ -27,6 +30,7 @@ export interface PublicAppConfig {
   llmReady: boolean;
   killSwitch: boolean;
   csrfToken?: string;
+  walletAuth?: WalletAuthState;
   personalities?: PersonalityMeta[];
   byokProviders?: BYOKProviderMeta[];
   narrator?: Record<string, string[]>;
@@ -199,13 +203,19 @@ export async function testBYOKConnection(
   provider: BYOKProviderId,
   apiKey: string,
   modelId: string,
+  configId?: string,
 ): Promise<BYOKTestResult> {
   try {
     const res = await fetch('/api/byok/test', {
       method: 'POST',
       credentials: 'same-origin',
       headers: postHeaders(),
-      body: JSON.stringify({ provider, apiKey, modelId }),
+      body: JSON.stringify({
+        provider,
+        apiKey,
+        modelId,
+        ...(configId ? { configId } : {}),
+      }),
     });
     const data = (await res.json().catch(() => ({}))) as BYOKTestResult;
     if (!res.ok && !data.error) {
@@ -217,6 +227,226 @@ export async function testBYOKConnection(
       ok: false,
       error: err instanceof Error ? err.message : 'Network error testing connection',
     };
+  }
+}
+
+export interface WalletChallengeResult {
+  ok: boolean;
+  nonce?: string;
+  message?: string;
+  purpose?: string;
+  origin?: string;
+  chainId?: string;
+  expiresAt?: number;
+  error?: string;
+}
+
+export async function requestWalletChallenge(address: string): Promise<WalletChallengeResult> {
+  try {
+    const res = await fetch('/api/auth/wallet/challenge', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: postHeaders(),
+      body: JSON.stringify({ address }),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: typeof data.error === 'string' ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      nonce: typeof data.nonce === 'string' ? data.nonce : undefined,
+      message: typeof data.message === 'string' ? data.message : undefined,
+      purpose: typeof data.purpose === 'string' ? data.purpose : undefined,
+      origin: typeof data.origin === 'string' ? data.origin : undefined,
+      chainId: typeof data.chainId === 'string' ? data.chainId : undefined,
+      expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error requesting wallet challenge',
+    };
+  }
+}
+
+export interface WalletVerifyPayload {
+  nonce: string;
+  address: string;
+  mode: 'arbitrary' | 'tx';
+  signed?: Record<string, unknown>;
+  signature?: {
+    pubKey: { typeUrl: string; value: string };
+    signature: string;
+  };
+  encodedTransaction?: string;
+  chainId?: string;
+  accountNumber?: string;
+  sequence?: string;
+}
+
+export interface WalletVerifyResult {
+  ok: boolean;
+  authenticated?: boolean;
+  walletAddress?: string;
+  byokConfigs?: SavedBYOKConfig[];
+  seatPrefs?: PlayerSeatPref[];
+  error?: string;
+}
+
+export async function verifyWalletSignature(
+  payload: WalletVerifyPayload,
+): Promise<WalletVerifyResult> {
+  try {
+    const res = await fetch('/api/auth/wallet/verify', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: postHeaders(),
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (typeof data.csrfToken === 'string' && data.csrfToken) {
+      cachedCSRFToken = data.csrfToken;
+    }
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: typeof data.error === 'string' ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      authenticated: Boolean(data.authenticated),
+      walletAddress: typeof data.walletAddress === 'string' ? data.walletAddress : '',
+      byokConfigs: Array.isArray(data.byokConfigs) ? (data.byokConfigs as SavedBYOKConfig[]) : [],
+      seatPrefs: Array.isArray(data.seatPrefs) ? (data.seatPrefs as PlayerSeatPref[]) : [],
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error verifying wallet signature',
+    };
+  }
+}
+
+export async function logoutWalletSession(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/auth/wallet/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: postHeaders(),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (typeof data.csrfToken === 'string' && data.csrfToken) {
+      cachedCSRFToken = data.csrfToken;
+    }
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchPlayerBYOKConfigs(): Promise<{
+  ok: boolean;
+  walletAddress?: string;
+  configs: SavedBYOKConfig[];
+  seatPrefs: PlayerSeatPref[];
+}> {
+  try {
+    const res = await fetch('/api/byok/configs', { credentials: 'same-origin' });
+    if (!res.ok) {
+      return { ok: false, configs: [], seatPrefs: [] };
+    }
+    const data = (await res.json()) as {
+      walletAddress?: string;
+      configs?: SavedBYOKConfig[];
+      seatPrefs?: PlayerSeatPref[];
+    };
+    return {
+      ok: true,
+      walletAddress: data.walletAddress,
+      configs: Array.isArray(data.configs) ? data.configs : [],
+      seatPrefs: Array.isArray(data.seatPrefs) ? data.seatPrefs : [],
+    };
+  } catch {
+    return { ok: false, configs: [], seatPrefs: [] };
+  }
+}
+
+export async function savePlayerBYOKConfig(payload: {
+  id?: string;
+  label?: string;
+  provider: BYOKProviderId;
+  modelId: string;
+  modelLabel?: string;
+  apiKey?: string;
+  customModel: boolean;
+  customValidated: boolean;
+}): Promise<{ ok: boolean; config?: SavedBYOKConfig; error?: string }> {
+  try {
+    const res = await fetch('/api/byok/configs', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: postHeaders(),
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      config?: SavedBYOKConfig;
+      error?: string;
+    };
+    if (!res.ok || !data.config) {
+      return { ok: false, error: data.error || `HTTP ${res.status}` };
+    }
+    return { ok: true, config: data.config };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error saving BYOK config',
+    };
+  }
+}
+
+export async function deletePlayerBYOKConfig(
+  configId: string,
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`/api/byok/configs/${encodeURIComponent(configId)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: postHeaders(),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      return { ok: false, error: data.error || `HTTP ${res.status}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error deleting BYOK config',
+    };
+  }
+}
+
+export async function savePlayerSeatPrefs(seats: SeatSelection[]): Promise<boolean> {
+  try {
+    const prefs: PlayerSeatPref[] = seats.map((s) =>
+      s.source === 'byok'
+        ? { source: 'byok', byokConfigId: s.byokConfigId || '' }
+        : { source: 'house', agentId: s.agentId || '' },
+    );
+    const res = await fetch('/api/byok/seats', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: postHeaders(),
+      body: JSON.stringify({ seats: prefs }),
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }
 
@@ -265,14 +495,19 @@ export async function createLiveMatch(
   try {
     const payloadSeats = seats.map((s) =>
       s.source === 'byok'
-        ? {
-            source: 'byok',
-            provider: s.provider,
-            modelId: s.modelId,
-            modelLabel: s.modelLabel,
-            apiKey: s.apiKey,
-            customModel: Boolean(s.customModel),
-          }
+        ? s.byokConfigId && !(s.apiKey || '').trim()
+          ? {
+              source: 'byok',
+              byokConfigId: s.byokConfigId,
+            }
+          : {
+              source: 'byok',
+              provider: s.provider,
+              modelId: s.modelId,
+              modelLabel: s.modelLabel,
+              apiKey: s.apiKey,
+              customModel: Boolean(s.customModel),
+            }
         : {
             source: 'house',
             agentId: s.agentId,
