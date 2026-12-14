@@ -251,6 +251,13 @@ export async function requestWalletChallenge(address: string): Promise<WalletCha
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) {
+      if (res.status === 404) {
+        return {
+          ok: false,
+          error:
+            'Wallet sign-in endpoint (/api/auth/wallet/challenge) returned 404. Restart/rebuild the Go backend server on :8080 from the latest code so the wallet auth routes are active.',
+        };
+      }
       return {
         ok: false,
         error: typeof data.error === 'string' ? data.error : `HTTP ${res.status}`,
@@ -312,6 +319,13 @@ export async function verifyWalletSignature(
       cachedCSRFToken = data.csrfToken;
     }
     if (!res.ok) {
+      if (res.status === 404) {
+        return {
+          ok: false,
+          error:
+            'Wallet verification endpoint (/api/auth/wallet/verify) returned 404. Restart/rebuild the Go backend server on :8080 from the latest code.',
+        };
+      }
       return {
         ok: false,
         error: typeof data.error === 'string' ? data.error : `HTTP ${res.status}`,

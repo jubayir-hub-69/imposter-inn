@@ -306,7 +306,7 @@ func VerifyAdenaSignTxProof(
 	if !ok {
 		return errors.New("signed authentication transaction must use a zero-value bank.MsgSend")
 	}
-	if sendMsg.FromAddress != expectedAddr || sendMsg.ToAddress != expectedAddr || len(sendMsg.Amount) != 0 {
+	if sendMsg.FromAddress != expectedAddr || sendMsg.ToAddress != expectedAddr || !sendMsg.Amount.IsZero() {
 		return errors.New("signed authentication message must be a zero-value self-transfer")
 	}
 	if len(tx.Signatures) != 1 {

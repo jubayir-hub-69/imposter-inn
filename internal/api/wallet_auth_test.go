@@ -383,13 +383,13 @@ func TestVerifyAdenaSignTxFallbackAndLowSCheck(t *testing.T) {
 	addr := pub.Address()
 	memo := "Imposter Inn Sign-In | addr=" + addr.String() + " | nonce=abc123 | origin=http://127.0.0.1:8080 | exp=2026-12-14T15:00:00Z"
 
-	// Build zero-value self-send offline auth tx (never broadcast).
+	// Build zero-value self-send offline auth tx (never broadcast; 0ugnot satisfies Adena's non-empty amount string check).
 	tx := std.Tx{
 		Msgs: []std.Msg{
 			bank.MsgSend{
 				FromAddress: addr,
 				ToAddress:   addr,
-				Amount:      nil,
+				Amount:      std.NewCoins(std.NewCoin("ugnot", 0)),
 			},
 		},
 		Fee:  std.NewFee(1, std.NewCoin("ugnot", 1)),

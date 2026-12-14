@@ -125,12 +125,21 @@ export async function connectAndSignInWithAdena(): Promise<AdenaSignInResult> {
       };
     }
 
-    const acctRes = await adena.GetAccount();
+    // Right after unlocking Adena via AddEstablish, GetAccount can briefly return WALLET_LOCKED;
+    // retry up to 3 times with a short pause so freshly unlocked sessions complete cleanly.
+    let acctRes = await adena.GetAccount();
+    for (let attempt = 0; attempt < 2 && (!acctRes || acctRes.status !== 'success' || !acctRes.data?.address); attempt++) {
+      await new Promise((resolve) => window.setTimeout(resolve, 250));
+      acctRes = await adena.GetAccount();
+    }
     const acct = acctRes?.data;
     if (!acctRes || acctRes.status !== 'success' || !acct?.address) {
+      const detail = acctRes?.message || acctRes?.type || '';
       return {
         ok: false,
-        error: acctRes?.message || 'Could not read active Gno.land account from Adena.',
+        error: detail
+          ? `Could not read active Gno.land account from Adena (${detail}). Unlock Adena and try again.`
+          : 'Could not read active Gno.land account from Adena. Unlock Adena and try again.',
       };
     }
 
@@ -143,35 +152,66 @@ export async function connectAndSignInWithAdena(): Promise<AdenaSignInResult> {
       };
     }
 
-    let payload: WalletVerifyPayload;
+    let payload: WalletVerifyPayload | null = null;
+    let trySignTxFallback = typeof adena.SignArbitrary !== 'function';
 
     if (typeof adena.SignArbitrary === 'function') {
-      const signRes = await adena.SignArbitrary({
-        signer: address,
-        data: challenge.message,
-        purpose: challenge.purpose,
-      });
-      if (
-        !signRes ||
-        signRes.status !== 'success' ||
-        !signRes.data?.signed ||
-        !signRes.data?.signature?.signature ||
-        !signRes.data?.signature?.pubKey?.value
-      ) {
+      try {
+        const signRes = await adena.SignArbitrary({
+          signer: address,
+          data: challenge.message,
+          purpose: challenge.purpose,
+        });
+        if (
+          signRes &&
+          signRes.status === 'success' &&
+          signRes.data?.signed &&
+          signRes.data?.signature?.signature &&
+          signRes.data?.signature?.pubKey?.value
+        ) {
+          payload = {
+            nonce: challenge.nonce,
+            address,
+            mode: 'arbitrary',
+            signed: signRes.data.signed,
+            signature: signRes.data.signature,
+          };
+        } else {
+          const t = String(signRes?.type || '').toUpperCase();
+          const c = Number(signRes?.code || 0);
+          if (
+            typeof adena.SignTx === 'function' &&
+            (t === 'UNSUPPORTED_TYPE' || t === 'NOT_SUPPORTED' || c === 404 || c === 1002)
+          ) {
+            trySignTxFallback = true;
+          } else {
+            return {
+              ok: false,
+              error: signRes?.message || 'Adena signature request was cancelled or rejected.',
+            };
+          }
+        }
+      } catch {
+        if (typeof adena.SignTx === 'function') {
+          trySignTxFallback = true;
+        } else {
+          return {
+            ok: false,
+            error: 'Adena message signing failed.',
+          };
+        }
+      }
+    }
+
+    if (!payload && trySignTxFallback) {
+      if (typeof adena.SignTx !== 'function') {
         return {
           ok: false,
-          error: signRes?.message || 'Adena signature request was cancelled or rejected.',
+          error: 'Your Adena extension version does not expose message signing. Please update Adena.',
         };
       }
-      payload = {
-        nonce: challenge.nonce,
-        address,
-        mode: 'arbitrary',
-        signed: signRes.data.signed,
-        signature: signRes.data.signature,
-      };
-    } else if (typeof adena.SignTx === 'function') {
       // Fallback for older Adena builds without SignArbitrary: offline zero-value self-send, never broadcast.
+      // Adena's validateTransactionMessageOfBankSend requires a non-empty amount string ("0ugnot").
       const signTxRes = await adena.SignTx({
         messages: [
           {
@@ -179,7 +219,7 @@ export async function connectAndSignInWithAdena(): Promise<AdenaSignInResult> {
             value: {
               from_address: address,
               to_address: address,
-              amount: '',
+              amount: '0ugnot',
             },
           },
         ],
@@ -200,10 +240,12 @@ export async function connectAndSignInWithAdena(): Promise<AdenaSignInResult> {
         accountNumber: acct.accountNumber || '0',
         sequence: acct.sequence || '0',
       };
-    } else {
+    }
+
+    if (!payload) {
       return {
         ok: false,
-        error: 'Your Adena extension version does not expose message signing. Please update Adena.',
+        error: 'Adena signature payload could not be created.',
       };
     }
 
