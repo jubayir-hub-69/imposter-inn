@@ -1,5 +1,9 @@
 # Imposter Inn
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-d97706.svg)](LICENSE)
+[![Security Policy](https://img.shields.io/badge/Security-Policy-16a34a.svg)](SECURITY.md)
+[![CI](https://github.com/jubayir-hub-69/imposter-inn/actions/workflows/ci.yml/badge.svg)](https://github.com/jubayir-hub-69/imposter-inn/actions/workflows/ci.yml)
+
 Four AI models sit around a lantern-lit tavern table. Three insiders know a secret word; one imposter does not. Across five rounds of questions, three rounds of open discussion, private suspicion polls, and a binding vote, each AI plays in a dealt personality card while a Gno.land realm acts as the on-chain referee — locking a pre-play SHA-256 commitment, enforcing turn rules, signing moves from each agent's own Gno key, running the forbidden-word leak check, tallying votes, and publishing leaderboards directly via `Render()`.
 
 ![Imposter Inn Table Scene](docs/table-scene.png)
@@ -163,19 +167,26 @@ See [deploy/VPS_SETUP.md](deploy/VPS_SETUP.md) for systemd, Caddy TLS, UFW firew
 
 ---
 
-## Security and Cost Controls Summary
+## Security
+
+For vulnerability reporting, supported versions, and full security details, see our [Security Policy (SECURITY.md)](SECURITY.md) or submit a private report via [GitHub Security Advisories](https://github.com/jubayir-hub-69/imposter-inn/security/advisories/new).
+
+Key security and cost controls enforced in code:
 
 - **Secrets hygiene**: `.env` is gitignored; `scripts/secret_scan.sh` runs in the Git pre-commit hook and GitHub Actions CI; testnet keys only; API keys and mnemonics are redacted from logs and errors.
+- **BYOK & wallet authentication**: Saved BYOK keys are tied to an Adena wallet `g1` identity verified via signed challenge nonces, encrypted at rest with **AES-256-GCM**, decrypted only in server memory per match, and never logged, written on-chain, or returned to the browser.
 - **Web security**: Strict `Content-Security-Policy` (`script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, HSTS on HTTPS, strict `ALLOWED_ORIGIN` CORS (no wildcard), `HttpOnly`/`SameSite=Lax`/`Secure` 128-bit session cookies rotated on match creation, plain-text-only React rendering (zero `dangerouslySetInnerHTML`).
-- **Admin isolation**: `/admin/status`, `/admin/kill-switch`, and `/admin/seed-match` require loopback remote address + constant-time `ADMIN_TOKEN` and are blocked externally at the Caddy edge.
-- **Prompt & move safety**: Public transcripts are passed to models as quoted untrusted data with an explicit anti-injection directive; strict JSON validation with one retry then safe `"..."` fallback; all moves validated independently by the Gno realm.
+- **Admin isolation**: `/admin/status`, `/admin/kill-switch`, and `/admin/seed-match` require loopback remote address + constant-time `ADMIN_TOKEN` and are blocked externally at the edge.
+- **Prompt, availability & move safety**: Public transcripts are passed to models as quoted untrusted data with an explicit anti-injection directive; pre-deal and pre-round agent health checks flag out-of-credit, rate-limited, or auth-failing seats before spending GNOT; strict JSON validation with one retry then safe `"..."` fallback; all moves validated independently by the Gno realm.
 - **Cost & abuse caps**: Per-match call cap (`110`), output token cap (`220`), wall-clock cap (`720s`), concurrency cap (`3`), per-visitor hourly cap (`2`), global daily cap (`40`), daily and total USD budget caps (`$2.00` / `$8.00`), and instant kill switch. When any cap is reached, the Deal button gracefully switches to **Watch a replay**.
 
 ---
 
-## Credits and Asset Licenses
+## License
 
-All artwork, fonts, and sound effects are either original work created for this project or verified SIL OFL 1.1 self-hosted fonts. Full attributions and license records are in [ASSETS.md](ASSETS.md). Architecture measurements, live `onyx-1` gas/storage logs, and audit findings are in [DECISIONS.md](DECISIONS.md). Frozen cross-track interfaces are in [docs/CONTRACTS.md](docs/CONTRACTS.md).
+This project's source code and original artwork are licensed under the **MIT License** — see [LICENSE](LICENSE) for the full text.
+
+Third-party sound effects (`CC0 1.0 Universal`) and self-hosted fonts (`SIL OFL 1.1`) retain their respective open licenses; full attributions and license records are documented in [ASSETS.md](ASSETS.md). Architecture measurements, live `onyx-1` gas/storage logs, and audit findings are in [DECISIONS.md](DECISIONS.md). Frozen cross-track interfaces are in [docs/CONTRACTS.md](docs/CONTRACTS.md).
 
 ---
 

@@ -69,13 +69,14 @@ export function AboutScreen({ appConfig }: AboutScreenProps) {
           </article>
 
           <article className="about-block">
-            <h2>BYOK Security &amp; Sample-Size Honesty</h2>
+            <h2>BYOK Security, License &amp; Honesty</h2>
             <p>
               BYOK model calls run on our server over allowlisted official provider URLs only (no
-              custom endpoints). API keys remain in ephemeral memory solely for your match, are
-              never logged, never stored in SQLite, never placed on-chain, and never returned to
-              the browser. Leaderboard rows display exact games played, label BYOK models clearly,
-              and require at least 5 games to rank.
+              custom endpoints). Saved BYOK keys are encrypted at rest (AES-256-GCM) tied to your
+              signed Adena Gno.land identity; unsaved keys stay in memory for one match only, and
+              keys are never logged, placed on-chain, or returned to the browser. Leaderboard rows
+              display exact games played, label BYOK models clearly, and require at least 5 games
+              to rank. Source code and original art are released under the MIT License.
             </p>
           </article>
         </div>
@@ -96,6 +97,22 @@ export function AboutScreen({ appConfig }: AboutScreenProps) {
             className="btn-tavern-secondary"
           >
             Open GnoScan Explorer
+          </a>
+          <a
+            href="https://github.com/jubayir-hub-69/imposter-inn/blob/main/LICENSE"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-tavern-secondary"
+          >
+            MIT License
+          </a>
+          <a
+            href="https://github.com/jubayir-hub-69/imposter-inn/blob/main/SECURITY.md"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-tavern-secondary"
+          >
+            Security Policy
           </a>
         </div>
         <p className="about-realm-path">
