@@ -1,6 +1,7 @@
 import { DEFAULT_NARRATOR_LINES, personalityByIdOrFallback } from '../data/content';
 import { formatFriendlyAbortReason } from './api';
 import type {
+  AgentStatusPayload,
   ChainStatusPayload,
   ChainTxPayload,
   ExpressionState,
@@ -9,6 +10,7 @@ import type {
   MatchPhase,
   RevealPayload,
   RolesPayload,
+  SeatAvailability,
   SeatInfo,
   SettledPayload,
   SuspicionPollEntry,
@@ -49,6 +51,7 @@ export interface SeatState {
   votedFor: number | null;
   votesReceived: number;
   fallbackCount: number;
+  availability: SeatAvailability | null;
 }
 
 export interface TranscriptItem {
@@ -87,6 +90,7 @@ export interface MatchViewState {
   settled: SettledPayload | null;
   abortedReason: string | null;
   chainStatus: ChainStatusPayload | null;
+  agentStatus: AgentStatusPayload | null;
   chainTxs: ChainTxPayload[];
   transcript: TranscriptItem[];
   narratorText: string;
@@ -170,6 +174,7 @@ export function reduceMatchEvents(
     settled: null,
     abortedReason: null,
     chainStatus: null,
+    agentStatus: null,
     chainTxs: [],
     transcript: [],
     narratorText: 'Pull up a stool. The personality deck is shuffling on the oak table.',
@@ -224,6 +229,7 @@ export function reduceMatchEvents(
           votedFor: null,
           votesReceived: 0,
           fallbackCount: 0,
+          availability: null,
         }));
         // Populate initial personality avatar fallback if seat already carries personalityId
         for (let i = 0; i < state.seats.length; i++) {
@@ -508,6 +514,9 @@ export function reduceMatchEvents(
         state.settled = ev.payload;
         state.phase = 'settled';
         state.chainStatus = null;
+        if (state.agentStatus?.checking) {
+          state.agentStatus = null;
+        }
         const impSeatIdx = state.reveal?.imposterSeat ?? -1;
         const impName = impSeatIdx >= 0 ? seatDisplayName(state.seats[impSeatIdx], impSeatIdx) : 'the imposter';
 
@@ -588,10 +597,42 @@ export function reduceMatchEvents(
         break;
       }
 
+      case 'agent_status': {
+        const as = ev.payload;
+        state.agentStatus = as;
+        if (Array.isArray(as.seats)) {
+          for (const st of as.seats) {
+            if (typeof st.seat === 'number' && state.seats[st.seat]) {
+              state.seats[st.seat].availability = st;
+            }
+          }
+        }
+        if (!as.checking && !as.allAvailable && as.summary) {
+          state.transcript.push({
+            seq: ev.seq,
+            t: ev.t,
+            category: 'system',
+            label: `Agent Alert (${as.phase || 'Round'} ${as.round || ''})`.trim(),
+            text: as.summary,
+          });
+        }
+        break;
+      }
+
       case 'fallback': {
         const seat = state.seats[ev.payload.seat];
         if (seat) seat.fallbackCount += 1;
         const name = seatDisplayName(seat, ev.payload.seat);
+        const rawReason = ev.payload.reason || '';
+        const friendlyReason = rawReason.startsWith('out_of_credit')
+          ? 'provider out of credits'
+          : rawReason.startsWith('auth_error')
+            ? 'API key rejected'
+            : rawReason.startsWith('rate_limited')
+              ? 'provider rate limit reached'
+              : rawReason.startsWith('unavailable')
+                ? 'model/provider temporarily unavailable'
+                : rawReason;
         state.narratorText = pickNarrator(narratorCatalog, 'fallback_used', ev.seq, { name });
         state.transcript.push({
           seq: ev.seq,
@@ -599,7 +640,7 @@ export function reduceMatchEvents(
           category: 'system',
           seat: ev.payload.seat,
           label: 'Fallback Used',
-          text: `${name} used fallback ("...") due to ${ev.payload.reason}.`,
+          text: `${name} used fallback ("...") due to ${friendlyReason}.`,
         });
         break;
       }

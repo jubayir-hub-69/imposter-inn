@@ -9,6 +9,37 @@ export type ChainStatusState =
   | 'confirmed'
   | 'failed';
 
+export type AgentHealthStatus =
+  | 'available'
+  | 'checking'
+  | 'out_of_credit'
+  | 'rate_limited'
+  | 'auth_error'
+  | 'unavailable';
+
+export interface SeatAvailability {
+  seat: number;
+  agentId?: string;
+  label: string;
+  provider: string;
+  modelId: string;
+  source: 'house' | 'byok';
+  status: AgentHealthStatus;
+  available: boolean;
+  reason?: string;
+  latencyMs?: number;
+  checkedAt?: number;
+}
+
+export interface AgentStatusPayload {
+  phase: string;
+  round: number;
+  checking: boolean;
+  allAvailable: boolean;
+  summary: string;
+  seats: SeatAvailability[];
+}
+
 export type MatchPhase =
   | 'created'
   | 'questions'
@@ -275,6 +306,7 @@ export type MatchEvent =
   | { seq: number; t: number; type: 'settled'; payload: SettledPayload }
   | { seq: number; t: number; type: 'chain_tx'; payload: ChainTxPayload }
   | { seq: number; t: number; type: 'chain_status'; payload: ChainStatusPayload }
+  | { seq: number; t: number; type: 'agent_status'; payload: AgentStatusPayload }
   | { seq: number; t: number; type: 'fallback'; payload: FallbackPayload }
   | { seq: number; t: number; type: 'aborted'; payload: AbortedPayload };
 

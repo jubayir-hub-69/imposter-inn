@@ -56,6 +56,8 @@ type Client struct {
 	priceMu sync.RWMutex
 	prices  map[string]modelPrice
 
+	availCache *availCacheStore
+
 	// Test-only endpoint overrides keyed by provider ID (never exposed to users/API)
 	endpointOverrides map[string]string
 }
@@ -91,6 +93,7 @@ func NewClient(cfg *config.Config, st *store.Store, logger *slog.Logger) *Client
 		},
 		logger:            logger,
 		prices:            make(map[string]modelPrice),
+		availCache:        newAvailCacheStore(),
 		endpointOverrides: make(map[string]string),
 	}
 }
@@ -189,6 +192,7 @@ func (c *Client) ValidateRosterSlugs(ctx context.Context, roster []content.Agent
 		}
 	}
 	c.priceMu.Unlock()
+	c.availCache.setOpenRouterCatalog(present)
 
 	var missing []string
 	for _, a := range roster {
@@ -530,10 +534,13 @@ func (c *Client) invokeProvider(
 			return c.callAnthropic(attemptCtx, baseURL, apiKey, modelSlug, systemPrompt, userPrompt, maxTok, temp)
 		}
 		useMaxComp := false
-		useRespFmt := true
+		useRespFmt := !skipResponseFormatInitially(providerID, modelSlug)
 		effort := "none"
 		groqEffort := ""
 		curMaxTok := maxTok
+		if providerID == "openrouter" && isOpenRouterFreeSlug(modelSlug) && curMaxTok < 350 {
+			curMaxTok = 350
+		}
 
 		// On Groq:
 		// - openai/gpt-oss-* has 8000 TPM and spends tokens on internal reasoning, so set
@@ -697,6 +704,23 @@ func isGroqGPTOSSModel(slug string) bool {
 func isGroqQwenModel(slug string) bool {
 	s := strings.ToLower(strings.TrimSpace(slug))
 	return strings.HasPrefix(s, "qwen/")
+}
+
+func isOpenRouterFreeSlug(slug string) bool {
+	s := strings.ToLower(strings.TrimSpace(slug))
+	return s == "openrouter/free" || strings.HasSuffix(s, ":free")
+}
+
+// skipResponseFormatInitially avoids burning an extra HTTP 400 retry against free-tier RPD
+// limits on OpenRouter models whose catalog does not advertise response_format support.
+func skipResponseFormatInitially(providerID, slug string) bool {
+	if providerID != "openrouter" {
+		return false
+	}
+	s := strings.ToLower(strings.TrimSpace(slug))
+	return strings.HasPrefix(s, "nvidia/nemotron-3-ultra") ||
+		strings.HasPrefix(s, "nvidia/nemotron-3.5-lightning") ||
+		strings.HasPrefix(s, "nvidia/nemotron-3-nano")
 }
 
 func isMandatoryReasoningErr(err error) bool {
@@ -910,8 +934,8 @@ func (c *Client) computeCost(providerID, slug string, promptTok, compTok int, re
 	if reported != nil && *reported >= 0 {
 		return *reported
 	}
-	if providerID == "groq" {
-		// Groq house models initially run on free tier; record nominal $0 unless reported.
+	if providerID == "groq" || (providerID == "openrouter" && isOpenRouterFreeSlug(slug)) {
+		// Groq and OpenRouter :free house models run at $0.
 		return 0
 	}
 	c.priceMu.RLock()

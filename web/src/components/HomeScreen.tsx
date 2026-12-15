@@ -23,6 +23,7 @@ import type {
   PersonalityMeta,
   SavedBYOKConfig,
   ScreenName,
+  SeatAvailability,
   SeatSelection,
   WalletAuthState,
 } from '../engine/types';
@@ -46,7 +47,10 @@ interface HomeScreenProps {
   dealBlocked: { reason: string; replaySuggestion: string } | null;
   replayError: string | null;
   isDealing: boolean;
+  seatAvailability: (SeatAvailability | null)[];
+  checkingSeats: boolean;
   onUpdateSeat: (seatIdx: number, next: SeatSelection) => void;
+  onCheckSeats: () => void;
   onConnectWallet: () => void;
   onSaveBYOKConfig: (
     seatIdx: number,
@@ -86,10 +90,29 @@ interface SeatBuilderCardProps {
   savedBYOKConfigs: SavedBYOKConfig[];
   backendConnected: boolean;
   houseKeyReady: boolean;
+  availability: SeatAvailability | null;
+  checkingAvailability: boolean;
   onChange: (next: SeatSelection) => void;
   onConnectWallet: () => void;
   onSaveBYOKConfig: HomeScreenProps['onSaveBYOKConfig'];
   onDeleteBYOKConfig: HomeScreenProps['onDeleteBYOKConfig'];
+}
+
+function availabilityBadgeLabel(st: SeatAvailability): string {
+  switch (st.status) {
+    case 'available':
+      return 'Available';
+    case 'checking':
+      return 'Checking...';
+    case 'out_of_credit':
+      return 'Out of Credit';
+    case 'rate_limited':
+      return 'Rate Limited';
+    case 'auth_error':
+      return 'Auth Error';
+    default:
+      return 'Unavailable';
+  }
 }
 
 function SeatBuilderCard({
@@ -102,6 +125,8 @@ function SeatBuilderCard({
   savedBYOKConfigs,
   backendConnected,
   houseKeyReady,
+  availability,
+  checkingAvailability,
   onChange,
   onConnectWallet,
   onSaveBYOKConfig,
@@ -449,13 +474,46 @@ function SeatBuilderCard({
             ? 'Test & Save'
             : 'Needs Key';
 
+  const hasLiveIssue = Boolean(availability && !availability.available);
+  const statusPillClass = checkingAvailability
+    ? 'dot-checking'
+    : hasLiveIssue
+      ? availability?.status === 'rate_limited'
+        ? 'dot-pending'
+        : 'dot-error'
+      : isSeatReady
+        ? 'dot-ready'
+        : 'dot-pending';
+
+  const displayStatusLabel = checkingAvailability
+    ? 'Checking...'
+    : availability
+      ? availability.available && isSeatReady
+        ? seat.source === 'byok' && showSavedSummary
+          ? 'Saved & Available'
+          : 'Available'
+        : !availability.available
+          ? availabilityBadgeLabel(availability)
+          : seatStatusLabel
+      : seatStatusLabel;
+
   return (
-    <div className={`seat-config-card ${seat.source === 'byok' ? 'seat-config-byok' : ''}`}>
+    <div
+      className={`seat-config-card ${seat.source === 'byok' ? 'seat-config-byok' : ''} ${hasLiveIssue ? 'seat-config-issue' : ''}`}
+    >
       <div className="seat-config-head">
         <div className="seat-config-title-group">
           <span className="seat-index">SEAT {seatIdx + 1}</span>
-          <span className={`seat-ready-dot ${isSeatReady ? 'dot-ready' : 'dot-pending'}`}>
-            {seatStatusLabel}
+          <span
+            className={`seat-ready-dot ${statusPillClass}`}
+            title={
+              availability?.reason ||
+              (availability?.available && availability.latencyMs
+                ? `Verified in ${availability.latencyMs}ms`
+                : undefined)
+            }
+          >
+            {displayStatusLabel}
           </span>
         </div>
 
@@ -491,6 +549,16 @@ function SeatBuilderCard({
           <span>Dealt secretly by server at match start</span>
         </div>
       </div>
+
+      {hasLiveIssue && availability && (
+        <div
+          className={`seat-avail-alert ${availability.status === 'rate_limited' ? 'seat-avail-warn' : 'seat-avail-err'}`}
+          role="alert"
+        >
+          <strong>{availabilityBadgeLabel(availability)}:</strong>{' '}
+          <span>{availability.reason || 'This agent cannot run right now.'}</span>
+        </div>
+      )}
 
       {seat.source === 'house' ? (
         <div className="seat-form-body">
@@ -811,7 +879,10 @@ export function HomeScreen({
   dealBlocked,
   replayError,
   isDealing,
+  seatAvailability,
+  checkingSeats,
   onUpdateSeat,
+  onCheckSeats,
   onConnectWallet,
   onSaveBYOKConfig,
   onDeleteBYOKConfig,
@@ -956,12 +1027,21 @@ export function HomeScreen({
             <p className="section-sub">
               House backend:{' '}
               <strong className="house-provider-tag">
-                {houseProvider === 'groq' ? 'Groq (Free Tier)' : 'OpenRouter'}
+                {houseProvider === 'groq' ? 'Groq (Free Tier)' : 'OpenRouter (Free $0 Tier)'}
               </strong>{' '}
               — mix House models and your own API keys freely across the 4 seats.
             </p>
           </div>
           <div className="section-head-actions">
+            <button
+              type="button"
+              className="btn-tavern-small"
+              disabled={checkingSeats || !appConfig}
+              onClick={onCheckSeats}
+              title="Verify provider auth, credits, and model availability for all 4 seats"
+            >
+              {checkingSeats ? 'Checking Agents...' : 'Check Agents'}
+            </button>
             <button type="button" className="btn-tavern-small" onClick={onOpenSettings}>
               House Provider: {houseProvider === 'groq' ? 'Groq' : 'OpenRouter'}
             </button>
@@ -1066,6 +1146,8 @@ export function HomeScreen({
               savedBYOKConfigs={savedBYOKConfigs}
               backendConnected={Boolean(appConfig)}
               houseKeyReady={activeHouseReady}
+              availability={seatAvailability[idx] ?? null}
+              checkingAvailability={checkingSeats}
               onChange={(next) => onUpdateSeat(idx, next)}
               onConnectWallet={onConnectWallet}
               onSaveBYOKConfig={onSaveBYOKConfig}

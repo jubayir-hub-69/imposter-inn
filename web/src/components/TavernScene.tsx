@@ -88,10 +88,20 @@ function SeatCard({
   const charName = seat.personality?.name || seat.info.nickname || `Seat ${seat.info.idx + 1}`;
   const isBYOK = seat.info.source === 'byok';
   const isDealt = seat.personality !== null;
+  const availIssue = seat.availability && !seat.availability.available ? seat.availability : null;
+  const availLabel = availIssue
+    ? availIssue.status === 'out_of_credit'
+      ? 'OUT OF CREDIT'
+      : availIssue.status === 'rate_limited'
+        ? 'RATE LIMITED'
+        : availIssue.status === 'auth_error'
+          ? 'AUTH ERROR'
+          : 'UNAVAILABLE'
+    : null;
 
   return (
     <div
-      className={`seat-slot ${positionClass} ${isActive ? 'seat-active' : ''} ${seat.leaked ? 'seat-leaked' : ''} ${isDealt ? 'seat-dealt' : ''}`}
+      className={`seat-slot ${positionClass} ${isActive ? 'seat-active' : ''} ${seat.leaked ? 'seat-leaked' : ''} ${isDealt ? 'seat-dealt' : ''} ${availIssue ? 'seat-avail-down' : ''}`}
       data-seat={seat.info.idx}
     >
       {/* Thought bubble (Spectator mode only; withheld in Detective mode until reveal) */}
@@ -173,7 +183,20 @@ function SeatCard({
             <div className="seat-model-row">
               <span className="seat-model">{seat.info.label}</span>
               {isBYOK && <span className="source-pill-byok">BYOK</span>}
+              {availLabel && (
+                <span
+                  className={`seat-health-pill seat-health-${availIssue?.status || 'unavailable'}`}
+                  title={availIssue?.reason || 'Agent unavailable'}
+                >
+                  {availLabel}
+                </span>
+              )}
             </div>
+            {availIssue?.reason && (
+              <p className="seat-health-note" role="status">
+                {availIssue.reason}
+              </p>
+            )}
           </div>
 
           {/* Flip-dealt ornate personality card */}
@@ -267,6 +290,10 @@ export function TavernScene({
     view.chainStatus && view.chainStatus.state !== 'confirmed' && !view.abortedReason
       ? view.chainStatus
       : null;
+  const activeAgentStatus =
+    view.agentStatus && (view.agentStatus.checking || !view.agentStatus.allAvailable) && !view.abortedReason
+      ? view.agentStatus
+      : null;
 
   const pollMap = new Map<number, { targetName: string; confidence: number }>();
   if (view.latestPolls.length > 0) {
@@ -300,6 +327,21 @@ export function TavernScene({
         </span>
         <span className="phase-banner-title">{view.phaseBanner}</span>
       </div>
+
+      {/* Real-time pre-round / live agent credit & availability status bar */}
+      {activeAgentStatus && (
+        <div
+          className={`chain-status-bar agent-status-bar ${activeAgentStatus.checking ? 'chain-status-checking' : 'chain-status-failed'}`}
+          role={activeAgentStatus.checking ? 'status' : 'alert'}
+          aria-live="polite"
+        >
+          <span className="chain-status-dot" aria-hidden="true" />
+          <span className="chain-status-kind">
+            {activeAgentStatus.checking ? 'AGENT CHECK' : 'AGENT ALERT'}
+          </span>
+          <span className="chain-status-msg">{activeAgentStatus.summary}</span>
+        </div>
+      )}
 
       {/* Real-time chain sync/retry progress indicator (clears once confirmed) */}
       {activeChainStatus && (

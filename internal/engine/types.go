@@ -22,7 +22,30 @@ const (
 	MaxTextRunes     = 200
 	MaxThoughtRunes  = 160
 	FallbackText     = "..."
+
+	AgentStatusAvailable   = "available"
+	AgentStatusChecking    = "checking"
+	AgentStatusOutOfCredit = "out_of_credit"
+	AgentStatusRateLimited = "rate_limited"
+	AgentStatusAuthError   = "auth_error"
+	AgentStatusUnavailable = "unavailable"
 )
+
+// SeatAvailability reports whether an assigned seat's AI model/provider is currently
+// reachable, authenticated, and funded before dealing or before starting a round.
+type SeatAvailability struct {
+	SeatIdx   int    `json:"seat"`
+	AgentID   string `json:"agentId,omitempty"`
+	Label     string `json:"label"`
+	Provider  string `json:"provider"`
+	ModelID   string `json:"modelId"`
+	Source    string `json:"source"` // "house" | "byok"
+	Status    string `json:"status"` // available | checking | out_of_credit | rate_limited | auth_error | unavailable
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty"`
+	LatencyMs int64  `json:"latencyMs,omitempty"`
+	CheckedAt int64  `json:"checkedAt,omitempty"`
+}
 
 // SeatConfig describes a single player seat requested for a match.
 // APIKey is held strictly in memory for the lifetime of RunMatch and never serialized or logged.
@@ -131,6 +154,14 @@ type AgentProvider interface {
 	Discuss(ctx context.Context, view SeatView, retryHint string) (TextMove, error)
 	Poll(ctx context.Context, view SeatView, retryHint string) (PollMove, error)
 	Vote(ctx context.Context, view SeatView, retryHint string) (VoteMove, error)
+}
+
+// AvailabilityChecker is optionally implemented by live LLM clients to check
+// per-seat provider credits, authentication, rate limits, and model availability
+// before dealing a table and before each round begins.
+type AvailabilityChecker interface {
+	CheckSeats(ctx context.Context, seats [4]SeatAssignment, liveProbe bool) [4]SeatAvailability
+	ClassifyError(err error) (status string, friendlyReason string)
 }
 
 // ChainBackend defines the on-chain referee interface implemented by the live Gno chain client.

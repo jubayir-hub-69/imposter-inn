@@ -182,8 +182,9 @@ export function SettingsModal({
                 </span>
               </div>
               <span className="provider-switch-desc">
-                Multi-family cheap &amp; free router (DeepSeek V4.1 Flash, GPT-6 Luna, Claude Haiku 5.5, Gemini).
-                Requires <code>OPENROUTER_API_KEY</code> on the server.
+                Free ($0) long-standing open models (Nemotron 3 Ultra 550B, Nemotron 3.5 Super,
+                Lightning, Nano 30B + Free Auto). Limit: 20 RPM, 50 RPD on $0 keys (1,000 RPD with
+                $10 lifetime credits). Requires <code>OPENROUTER_API_KEY</code> on the server.
               </span>
             </button>
           </div>

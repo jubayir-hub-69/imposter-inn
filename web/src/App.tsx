@@ -16,6 +16,7 @@ import {
   REALM_URL,
 } from './data/content';
 import {
+  checkSeatsAvailability,
   createLiveMatch,
   deletePlayerBYOKConfig,
   fetchApiLeaderboard,
@@ -50,6 +51,7 @@ import type {
   PlayerSeatPref,
   SavedBYOKConfig,
   ScreenName,
+  SeatAvailability,
   SeatSelection,
   WalletAuthState,
 } from './engine/types';
@@ -152,6 +154,26 @@ export function App() {
   const [dealBlocked, setDealBlocked] = useState<{ reason: string; replaySuggestion: string } | null>(null);
   const [replayError, setReplayError] = useState<string | null>(null);
   const [isDealing, setIsDealing] = useState(false);
+  const [seatAvailability, setSeatAvailability] = useState<(SeatAvailability | null)[]>([
+    null,
+    null,
+    null,
+    null,
+  ]);
+  const [checkingSeats, setCheckingSeats] = useState(false);
+
+  const runSeatAvailabilityCheck = useCallback(
+    async (targetSeats: SeatSelection[], liveProbe = false) => {
+      if (targetSeats.length !== 4) return;
+      setCheckingSeats(true);
+      const res = await checkSeatsAvailability(targetSeats, liveProbe);
+      setCheckingSeats(false);
+      if (res && res.seats.length === 4) {
+        setSeatAvailability(res.seats);
+      }
+    },
+    [],
+  );
 
   const applyHouseCatalog = useCallback(
     (nextProvider: HouseProviderId, nextModels: HouseModelOption[]) => {
@@ -216,6 +238,7 @@ export function App() {
       applyHouseCatalog(cfg.houseProvider, HOUSE_MODELS_BY_PROVIDER[cfg.houseProvider]);
     }
 
+    let activeSeatsForCheck = defaultHouseSeats(resolvedHouseModels);
     if (cfg?.walletAuth?.authenticated && cfg.walletAuth.walletAddress) {
       setWalletAuth({
         provider: 'adena',
@@ -232,6 +255,7 @@ export function App() {
         );
         if (hydrated) {
           setSeats(hydrated);
+          activeSeatsForCheck = hydrated;
         }
       }
     } else {
@@ -242,7 +266,11 @@ export function App() {
     if (board) setApiLeaderboard(board);
     if (reps) setApiReplays(reps);
     setLoadingInitial(false);
-  }, [applyHouseCatalog]);
+
+    if (cfg) {
+      void runSeatAvailabilityCheck(activeSeatsForCheck, false);
+    }
+  }, [applyHouseCatalog, runSeatAvailabilityCheck]);
 
   const refreshBoardAndReplays = useCallback(async () => {
     const [board, reps] = await Promise.all([fetchApiLeaderboard(), fetchApiReplays(20)]);
@@ -529,6 +557,7 @@ export function App() {
   const handleUpdateSeat = useCallback(
     (seatIdx: number, next: SeatSelection) => {
       setDealBlocked(null);
+      setSeatAvailability((prev) => prev.map((item, i) => (i === seatIdx ? null : item)));
       setSeats((prev) => {
         const nextSeats = prev.map((s, i) => (i === seatIdx ? next : s));
         if (walletAuth.authenticated) {
@@ -552,10 +581,12 @@ export function App() {
       agentId: pool[idx % pool.length]?.id || '',
     }));
     setSeats(nextSeats);
+    setSeatAvailability([null, null, null, null]);
+    void runSeatAvailabilityCheck(nextSeats, false);
     if (walletAuth.authenticated) {
       void savePlayerSeatPrefs(nextSeats);
     }
-  }, [houseModels, walletAuth.authenticated]);
+  }, [houseModels, walletAuth.authenticated, runSeatAvailabilityCheck]);
 
   const handleSwitchAllToBYOK = useCallback(() => {
     setDealBlocked(null);
@@ -591,6 +622,9 @@ export function App() {
         setHouseProvidersReady(readyMap);
       }
       const [roster, cfg] = await Promise.all([fetchApiRoster(), fetchAppConfig()]);
+      const nextModels = roster?.models?.length
+        ? roster.models
+        : HOUSE_MODELS_BY_PROVIDER[next];
       if (roster) {
         applyHouseCatalog(roster.houseProvider, roster.models);
       } else {
@@ -602,8 +636,10 @@ export function App() {
           setHouseProvidersReady(cfg.houseProvidersReady);
         }
       }
+      setSeatAvailability([null, null, null, null]);
+      void runSeatAvailabilityCheck(defaultHouseSeats(nextModels), false);
     },
-    [applyHouseCatalog],
+    [applyHouseCatalog, runSeatAvailabilityCheck],
   );
 
   const handleDeal = useCallback(async () => {
@@ -658,6 +694,9 @@ export function App() {
       return;
     }
 
+    if (res.seats && res.seats.length === 4) {
+      setSeatAvailability(res.seats);
+    }
     setDealBlocked({
       reason: res.error,
       replaySuggestion: '',
@@ -882,7 +921,10 @@ export function App() {
             dealBlocked={dealBlocked}
             replayError={replayError}
             isDealing={isDealing}
+            seatAvailability={seatAvailability}
+            checkingSeats={checkingSeats}
             onUpdateSeat={handleUpdateSeat}
+            onCheckSeats={() => void runSeatAvailabilityCheck(seats, true)}
             onConnectWallet={() => void handleConnectWallet()}
             onSaveBYOKConfig={handleSaveBYOKConfig}
             onDeleteBYOKConfig={handleDeleteBYOKConfig}

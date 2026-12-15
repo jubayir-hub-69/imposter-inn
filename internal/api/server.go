@@ -154,6 +154,7 @@ type Server struct {
 	hub               *matchHub
 	boardCache        leaderboardCache
 	byokTestLimiter   byokRateBucket
+	seatCheckLimiter  byokRateBucket
 	walletAuthLimiter byokRateBucket
 	walletChallenges  walletChallengeStore
 	shutdownOnce      sync.Once
@@ -268,6 +269,7 @@ func (s *Server) isChainReady() bool {
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/roster", s.handleRoster)
+	s.mux.HandleFunc("POST /api/seats/check", s.handleCheckSeats)
 	s.mux.HandleFunc("POST /api/matches", s.handleCreateMatch)
 	s.mux.HandleFunc("GET /api/matches/{id}/events", s.handleMatchEvents)
 	s.mux.HandleFunc("GET /api/matches/{id}", s.handleGetMatch)
@@ -889,6 +891,26 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 5. Pre-deal agent availability & credit check (when supported by live LLM client)
+	// so out-of-credit, rate-limited, or unavailable seats fail fast BEFORE burning GNOT on-chain.
+	if checker, ok := s.llmControl.(seatAvailabilityChecker); ok {
+		assignments := s.seatConfigsToAssignments(hp, seatConfigs)
+		statuses := checker.CheckSeats(r.Context(), assignments, true)
+		for i := 0; i < 4; i++ {
+			assignments[i].APIKey = ""
+		}
+		if summary, allOK := summarizeSeatAvailability(statuses); !allOK {
+			wipeSeatKeys()
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"code":         "agent_unavailable",
+				"error":        summary,
+				"allAvailable": false,
+				"seats":        statuses[:],
+			})
+			return
+		}
+	}
+
 	// Atomically reserve a live match slot under the hub lock so concurrent requests cannot race past MaxConcurrentMatches.
 	newSID := randomHex128()
 	matchID := randomHex128()
@@ -1036,6 +1058,248 @@ func (s *Server) handleBYOKTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+type seatAvailabilityChecker interface {
+	CheckSeats(ctx context.Context, seats [4]engine.SeatAssignment, liveProbe bool) [4]engine.SeatAvailability
+}
+
+func (s *Server) seatConfigsToAssignments(hp string, configs [4]engine.SeatConfig) [4]engine.SeatAssignment {
+	var out [4]engine.SeatAssignment
+	for i := 0; i < 4; i++ {
+		sc := configs[i]
+		if sc.Source == "byok" {
+			lbl := strings.TrimSpace(sc.ModelLabel)
+			if lbl == "" {
+				lbl = s.bundle.BYOKModelLabel(sc.Provider, sc.ModelID)
+			}
+			out[i] = engine.SeatAssignment{
+				Idx:       i,
+				Label:     lbl,
+				Source:    "byok",
+				Provider:  sc.Provider,
+				ModelSlug: sc.ModelID,
+				APIKey:    sc.APIKey,
+			}
+		} else {
+			spec, ok := s.bundle.HouseModelForProvider(hp, sc.AgentID)
+			if !ok {
+				spec, _ = s.bundle.AgentByID(sc.AgentID)
+			}
+			prov := strings.TrimSpace(spec.Provider)
+			if prov == "" {
+				prov = hp
+			}
+			slug := strings.TrimSpace(spec.Slug)
+			if slug == "" {
+				slug = strings.TrimSpace(sc.ModelID)
+			}
+			lbl := spec.Label
+			if lbl == "" {
+				lbl = sc.AgentID
+			}
+			out[i] = engine.SeatAssignment{
+				Idx:       i,
+				AgentID:   spec.ID,
+				Label:     lbl,
+				Source:    "house",
+				Provider:  prov,
+				ModelSlug: slug,
+			}
+		}
+	}
+	return out
+}
+
+func summarizeSeatAvailability(statuses [4]engine.SeatAvailability) (string, bool) {
+	var parts []string
+	for i := 0; i < 4; i++ {
+		st := statuses[i]
+		if st.Available {
+			continue
+		}
+		lbl := st.Label
+		if lbl == "" {
+			lbl = st.ModelID
+		}
+		if lbl == "" {
+			lbl = "Unconfigured model"
+		}
+		reason := st.Reason
+		if reason == "" {
+			reason = st.Status
+		}
+		parts = append(parts, fmt.Sprintf("Seat %d (%s): %s", i+1, lbl, reason))
+	}
+	if len(parts) == 0 {
+		return "All 4 agents are available and ready.", true
+	}
+	return strings.Join(parts, " | "), false
+}
+
+// handleCheckSeats checks provider auth, credits, and model availability for all 4 configured seats
+// without ever logging, persisting, or returning API keys.
+func (s *Server) handleCheckSeats(w http.ResponseWriter, r *http.Request) {
+	sid := s.readVisitorID(r)
+	if !s.verifyCSRF(r, sid) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "invalid session token; refresh the page and retry"})
+		return
+	}
+	ipKey := s.hashClientIP(r)
+	if !s.seatCheckLimiter.allow(ipKey, 30, time.Minute) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": "Too many availability checks. Wait a moment and try again."})
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	var body struct {
+		Seats     []seatRequestPayload `json:"seats"`
+		LiveProbe bool                 `json:"liveProbe"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON body"})
+		return
+	}
+	if len(body.Seats) != 4 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "seats must contain exactly 4 entries"})
+		return
+	}
+
+	hp := s.activeHouseProvider()
+	walletAddr := s.authenticatedWallet(r)
+	var assignments [4]engine.SeatAssignment
+	var preErrors [4]*engine.SeatAvailability
+	defer func() {
+		for i := 0; i < 4; i++ {
+			assignments[i].APIKey = ""
+			body.Seats[i].APIKey = ""
+		}
+	}()
+
+	nowUnix := time.Now().Unix()
+	for i, sp := range body.Seats {
+		src := strings.ToLower(strings.TrimSpace(sp.Source))
+		if src == "" {
+			src = "house"
+		}
+		if src == "byok" {
+			cfgID := strings.TrimSpace(sp.BYOKConfigID)
+			if cfgID != "" {
+				rec, plainKey, err := s.resolvePlayerBYOKKey(r, walletAddr, cfgID)
+				if err != nil {
+					preErrors[i] = &engine.SeatAvailability{
+						SeatIdx:   i,
+						Label:     strings.TrimSpace(sp.ModelLabel),
+						Provider:  strings.TrimSpace(sp.Provider),
+						ModelID:   strings.TrimSpace(sp.ModelID),
+						Source:    "byok",
+						Status:    engine.AgentStatusAuthError,
+						Available: false,
+						Reason:    err.Error(),
+						CheckedAt: nowUnix,
+					}
+					continue
+				}
+				assignments[i] = engine.SeatAssignment{
+					Idx:       i,
+					Label:     rec.ModelLabel,
+					Source:    "byok",
+					Provider:  rec.Provider,
+					ModelSlug: rec.ModelID,
+					APIKey:    plainKey,
+				}
+				continue
+			}
+			prov, ok := s.bundle.BYOKProvider(sp.Provider)
+			if !ok {
+				preErrors[i] = &engine.SeatAvailability{
+					SeatIdx:   i,
+					Provider:  strings.TrimSpace(sp.Provider),
+					Source:    "byok",
+					Status:    engine.AgentStatusUnavailable,
+					Available: false,
+					Reason:    "Unsupported BYOK provider.",
+					CheckedAt: nowUnix,
+				}
+				continue
+			}
+			lbl := strings.TrimSpace(sp.ModelLabel)
+			if lbl == "" {
+				lbl = s.bundle.BYOKModelLabel(prov.ID, sp.ModelID)
+			}
+			assignments[i] = engine.SeatAssignment{
+				Idx:       i,
+				Label:     lbl,
+				Source:    "byok",
+				Provider:  prov.ID,
+				ModelSlug: strings.TrimSpace(sp.ModelID),
+				APIKey:    strings.TrimSpace(sp.APIKey),
+			}
+		} else {
+			aid := strings.TrimSpace(sp.AgentID)
+			spec, ok := s.bundle.HouseModelForProvider(hp, aid)
+			if !ok {
+				spec, ok = s.bundle.AgentByID(aid)
+			}
+			if !ok {
+				preErrors[i] = &engine.SeatAvailability{
+					SeatIdx:   i,
+					AgentID:   aid,
+					Source:    "house",
+					Provider:  hp,
+					Status:    engine.AgentStatusUnavailable,
+					Available: false,
+					Reason:    "Unknown house model selection.",
+					CheckedAt: nowUnix,
+				}
+				continue
+			}
+			prov := spec.Provider
+			if prov == "" {
+				prov = hp
+			}
+			assignments[i] = engine.SeatAssignment{
+				Idx:       i,
+				AgentID:   spec.ID,
+				Label:     spec.Label,
+				Source:    "house",
+				Provider:  prov,
+				ModelSlug: spec.Slug,
+			}
+		}
+	}
+
+	var statuses [4]engine.SeatAvailability
+	if checker, ok := s.llmControl.(seatAvailabilityChecker); ok {
+		statuses = checker.CheckSeats(r.Context(), assignments, body.LiveProbe)
+	} else {
+		for i := 0; i < 4; i++ {
+			statuses[i] = engine.SeatAvailability{
+				SeatIdx:   i,
+				AgentID:   assignments[i].AgentID,
+				Label:     assignments[i].Label,
+				Provider:  assignments[i].Provider,
+				ModelID:   assignments[i].ModelSlug,
+				Source:    assignments[i].Source,
+				Status:    engine.AgentStatusAvailable,
+				Available: true,
+				CheckedAt: nowUnix,
+			}
+		}
+	}
+	for i := 0; i < 4; i++ {
+		if preErrors[i] != nil {
+			statuses[i] = *preErrors[i]
+		}
+	}
+
+	summary, allOK := summarizeSeatAvailability(statuses)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           allOK,
+		"allAvailable": allOK,
+		"summary":      summary,
+		"seats":        statuses[:],
+	})
 }
 
 // handleSetHouseProvider switches ONLY the server's house-model provider between "groq" and "openrouter".

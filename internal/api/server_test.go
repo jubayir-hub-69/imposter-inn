@@ -1472,4 +1472,133 @@ func TestSecurityHeadersFrameAncestorAndTrustProxy(t *testing.T) {
 	}
 }
 
+type stubAvailabilityLLMControl struct {
+	*stubLLMControl
+	failSeatIdx int
+	failStatus  string
+	failReason  string
+}
+
+func (c *stubAvailabilityLLMControl) CheckSeats(_ context.Context, seats [4]engine.SeatAssignment, _ bool) [4]engine.SeatAvailability {
+	var out [4]engine.SeatAvailability
+	for i := 0; i < 4; i++ {
+		if i == c.failSeatIdx {
+			out[i] = engine.SeatAvailability{
+				SeatIdx:   i,
+				AgentID:   seats[i].AgentID,
+				Label:     seats[i].Label,
+				Provider:  seats[i].Provider,
+				ModelID:   seats[i].ModelSlug,
+				Source:    seats[i].Source,
+				Status:    c.failStatus,
+				Available: false,
+				Reason:    c.failReason,
+			}
+			continue
+		}
+		out[i] = engine.SeatAvailability{
+			SeatIdx:   i,
+			AgentID:   seats[i].AgentID,
+			Label:     seats[i].Label,
+			Provider:  seats[i].Provider,
+			ModelID:   seats[i].ModelSlug,
+			Source:    seats[i].Source,
+			Status:    engine.AgentStatusAvailable,
+			Available: true,
+		}
+	}
+	return out
+}
+
+func TestSeatAvailabilityCheckAndPreDealBlocking(t *testing.T) {
+	bundle, err := content.Load()
+	if err != nil {
+		t.Fatalf("load content: %v", err)
+	}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	cfg := &config.Config{
+		Port:                     8080,
+		PublicBaseURL:            "http://127.0.0.1:8080",
+		AllowedOrigin:            "http://127.0.0.1:8080",
+		SessionSecret:            "unit-test-secret-0123456789abcdef",
+		GnoChainID:               "onyx-1",
+		GnoRealmPath:             "gno.land/r/test/imposterinn",
+		HouseProvider:            "groq",
+		MaxConcurrentMatches:     1,
+		MaxMatchesPerVisitorHour: 2,
+		MaxMatchesPerDayGlobal:   20,
+		MaxLLMCallsPerMatch:      150,
+		MatchWallClockLimitSec:   1200,
+		DailyBudgetUSD:           10,
+		TotalBudgetUSD:           50,
+	}
+	fc := &fakeChain{nextID: 1}
+	eng := engine.New(bundle, fc, st, stubAgentProvider{}, 150, 2*time.Minute, nil)
+	availCtrl := &stubAvailabilityLLMControl{
+		stubLLMControl: newStubLLMControl("groq", true, true),
+		failSeatIdx:    1,
+		failStatus:     engine.AgentStatusOutOfCredit,
+		failReason:     "Out of credits on provider.",
+	}
+	srv := NewServer(ServerOptions{
+		Config:     cfg,
+		Bundle:     bundle,
+		Store:      st,
+		Engine:     eng,
+		ChainQuery: fc,
+		LLMControl: availCtrl,
+		LLMReady:   true,
+	})
+
+	seatsBody := fmt.Sprintf(`{"seats":[{"source":"house","agentId":%q},{"source":"house","agentId":%q},{"source":"house","agentId":%q},{"source":"house","agentId":%q}],"liveProbe":true}`,
+		bundle.Roster[0].ID, bundle.Roster[1].ID, bundle.Roster[2].ID, bundle.Roster[3].ID)
+
+	// 1. POST /api/seats/check reports seat 1 as out_of_credit.
+	chkReq := httptest.NewRequest(http.MethodPost, "/api/seats/check", strings.NewReader(seatsBody))
+	chkRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(chkRec, chkReq)
+	if chkRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/seats/check expected 200, got %d: %s", chkRec.Code, chkRec.Body.String())
+	}
+	var chkResp struct {
+		OK           bool                      `json:"ok"`
+		AllAvailable bool                      `json:"allAvailable"`
+		Seats        []engine.SeatAvailability `json:"seats"`
+	}
+	if err := json.Unmarshal(chkRec.Body.Bytes(), &chkResp); err != nil {
+		t.Fatalf("decode check response: %v", err)
+	}
+	if chkResp.OK || chkResp.AllAvailable || len(chkResp.Seats) != 4 || chkResp.Seats[1].Status != engine.AgentStatusOutOfCredit {
+		t.Fatalf("unexpected seat check response: %+v", chkResp)
+	}
+
+	// 2. POST /api/matches refuses BEFORE CreateTable with HTTP 503 + code=agent_unavailable + seatStatuses.
+	dealBody := fmt.Sprintf(`{"mode":"knowing","detective":false,"seats":[{"source":"house","agentId":%q},{"source":"house","agentId":%q},{"source":"house","agentId":%q},{"source":"house","agentId":%q}]}`,
+		bundle.Roster[0].ID, bundle.Roster[1].ID, bundle.Roster[2].ID, bundle.Roster[3].ID)
+	dealReq := httptest.NewRequest(http.MethodPost, "/api/matches", strings.NewReader(dealBody))
+	dealRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(dealRec, dealReq)
+	if dealRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("POST /api/matches with out_of_credit seat expected 503, got %d: %s", dealRec.Code, dealRec.Body.String())
+	}
+	var dealErr struct {
+		Code  string                    `json:"code"`
+		Error string                    `json:"error"`
+		Seats []engine.SeatAvailability `json:"seats"`
+	}
+	_ = json.Unmarshal(dealRec.Body.Bytes(), &dealErr)
+	if dealErr.Code != "agent_unavailable" || len(dealErr.Seats) != 4 || dealErr.Seats[1].Status != engine.AgentStatusOutOfCredit {
+		t.Fatalf("unexpected pre-deal block payload: %+v", dealErr)
+	}
+	if fc.nextID != 1 {
+		t.Fatalf("CreateTable must NOT be called when pre-deal availability check fails, nextID=%d", fc.nextID)
+	}
+}
+
+
 

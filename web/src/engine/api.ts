@@ -11,6 +11,7 @@ import type {
   PersonalityMeta,
   PlayerSeatPref,
   SavedBYOKConfig,
+  SeatAvailability,
   SeatSelection,
   WalletAuthState,
 } from './types';
@@ -89,7 +90,22 @@ export function formatFriendlyAbortReason(raw?: string): string {
 export type CreateMatchResult =
   | { ok: true; matchId: string }
   | { ok: false; rateLimited: true; reason: string; replaySuggestion: string }
-  | { ok: false; rateLimited: false; code?: string; houseProvider?: string; error: string };
+  | {
+      ok: false;
+      rateLimited: false;
+      code?: string;
+      houseProvider?: string;
+      error: string;
+      seats?: SeatAvailability[];
+    };
+
+export interface SeatsCheckResult {
+  ok: boolean;
+  allAvailable: boolean;
+  summary: string;
+  seats: SeatAvailability[];
+  error?: string;
+}
 
 export interface BYOKTestResult {
   ok: boolean;
@@ -127,6 +143,7 @@ const MATCH_EVENT_TYPES: MatchEvent['type'][] = [
   'settled',
   'chain_tx',
   'chain_status',
+  'agent_status',
   'fallback',
   'aborted',
 ];
@@ -501,32 +518,78 @@ export async function switchHouseProvider(
   }
 }
 
+function serializeSeatPayloads(seats: SeatSelection[]) {
+  return seats.map((s) =>
+    s.source === 'byok'
+      ? s.byokConfigId && !(s.apiKey || '').trim()
+        ? {
+            source: 'byok',
+            byokConfigId: s.byokConfigId,
+          }
+        : {
+            source: 'byok',
+            provider: s.provider,
+            modelId: s.modelId,
+            modelLabel: s.modelLabel,
+            apiKey: s.apiKey,
+            customModel: Boolean(s.customModel),
+          }
+      : {
+          source: 'house',
+          agentId: s.agentId,
+        },
+  );
+}
+
+export async function checkSeatsAvailability(
+  seats: SeatSelection[],
+  liveProbe = false,
+): Promise<SeatsCheckResult | null> {
+  try {
+    const res = await fetch('/api/seats/check', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: postHeaders(),
+      body: JSON.stringify({
+        seats: serializeSeatPayloads(seats),
+        liveProbe,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) {
+      return {
+        ok: false,
+        allAvailable: false,
+        summary: typeof data.error === 'string' ? data.error : `HTTP ${res.status}`,
+        seats: [],
+        error: typeof data.error === 'string' ? data.error : `HTTP ${res.status}`,
+      };
+    }
+    const seatList = Array.isArray(data.seats) ? (data.seats as SeatAvailability[]) : [];
+    return {
+      ok: Boolean(data.ok),
+      allAvailable: Boolean(data.allAvailable),
+      summary: typeof data.summary === 'string' ? data.summary : '',
+      seats: seatList,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      allAvailable: false,
+      summary: err instanceof Error ? err.message : 'Network error checking agents',
+      seats: [],
+      error: err instanceof Error ? err.message : 'Network error checking agents',
+    };
+  }
+}
+
 export async function createLiveMatch(
   mode: MatchMode,
   seats: SeatSelection[],
   detective: boolean,
 ): Promise<CreateMatchResult> {
   try {
-    const payloadSeats = seats.map((s) =>
-      s.source === 'byok'
-        ? s.byokConfigId && !(s.apiKey || '').trim()
-          ? {
-              source: 'byok',
-              byokConfigId: s.byokConfigId,
-            }
-          : {
-              source: 'byok',
-              provider: s.provider,
-              modelId: s.modelId,
-              modelLabel: s.modelLabel,
-              apiKey: s.apiKey,
-              customModel: Boolean(s.customModel),
-            }
-        : {
-            source: 'house',
-            agentId: s.agentId,
-          },
-    );
+    const payloadSeats = serializeSeatPayloads(seats);
     const res = await fetch('/api/matches', {
       method: 'POST',
       credentials: 'same-origin',
@@ -557,6 +620,7 @@ export async function createLiveMatch(
       rateLimited: false,
       code: typeof data.code === 'string' ? data.code : undefined,
       houseProvider: typeof data.houseProvider === 'string' ? data.houseProvider : undefined,
+      seats: Array.isArray(data.seats) ? (data.seats as SeatAvailability[]) : undefined,
       error:
         typeof data.error === 'string'
           ? data.error

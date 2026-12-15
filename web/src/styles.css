@@ -691,6 +691,43 @@ select:focus-visible,
   color: #ffd97a;
 }
 
+.dot-checking {
+  background: rgba(167, 153, 247, 0.18);
+  border: 1px solid var(--thought-border);
+  color: #e4dcff;
+}
+
+.dot-error {
+  background: rgba(224, 70, 60, 0.24);
+  border: 1px solid #ff766b;
+  color: #ffd0cc;
+}
+
+.seat-config-issue {
+  border-color: #d94a40;
+  box-shadow: 0 0 18px rgba(224, 70, 60, 0.22);
+}
+
+.seat-avail-alert {
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  overflow-wrap: break-word;
+}
+
+.seat-avail-err {
+  background: rgba(145, 34, 28, 0.38);
+  border: 1.5px solid #e05248;
+  color: #ffd9d6;
+}
+
+.seat-avail-warn {
+  background: rgba(160, 96, 18, 0.34);
+  border: 1.5px solid #e69d35;
+  color: #ffe7b8;
+}
+
 .seat-source-toggle {
   display: inline-flex;
   border: 2px solid #6b4327;
@@ -2085,6 +2122,46 @@ dialog.tavern-dialog::backdrop {
 
 .seat-leaked {
   border-color: var(--crimson);
+}
+
+.seat-avail-down {
+  border-color: #e05248;
+  box-shadow: 0 0 18px rgba(224, 70, 60, 0.28), 0 8px 22px rgba(0, 0, 0, 0.54);
+}
+
+.seat-health-pill {
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  text-transform: uppercase;
+}
+
+.seat-health-out_of_credit,
+.seat-health-auth_error,
+.seat-health-unavailable {
+  background: rgba(168, 32, 24, 0.52);
+  border: 1px solid #ff7a70;
+  color: #ffe0dd;
+}
+
+.seat-health-rate_limited {
+  background: rgba(168, 98, 16, 0.48);
+  border: 1px solid #f7c95c;
+  color: #ffebb8;
+}
+
+.seat-health-note {
+  margin: 4px 0 0;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(110, 22, 18, 0.55);
+  border: 1px solid rgba(255, 122, 112, 0.55);
+  color: #ffd9d6;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  overflow-wrap: break-word;
 }
 
 .seat-avatar-row {

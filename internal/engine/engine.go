@@ -102,6 +102,7 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 			return
 		}
 		seqMu.Lock()
+		defer seqMu.Unlock()
 		seq++
 		ev := Event{
 			Seq:     seq,
@@ -110,7 +111,6 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 			Payload: raw,
 		}
 		events = append(events, ev)
-		seqMu.Unlock()
 
 		if e.store != nil {
 			_ = e.store.AppendEvent(context.Background(), req.MatchID, store.StoredEvent{
@@ -386,6 +386,122 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 		return nil
 	}
 
+	availChecker, hasAvailChecker := e.provider.(AvailabilityChecker)
+	var seatHealthMu sync.Mutex
+	var seatHealth [4]SeatAvailability
+	for i := 0; i < 4; i++ {
+		seatHealth[i] = SeatAvailability{
+			SeatIdx:   i,
+			AgentID:   seats[i].AgentID,
+			Label:     seats[i].Label,
+			Provider:  seats[i].Provider,
+			ModelID:   seats[i].ModelSlug,
+			Source:    seats[i].Source,
+			Status:    AgentStatusAvailable,
+			Available: true,
+		}
+	}
+
+	emitAgentStatus := func(phase string, round int, checking bool) {
+		seatHealthMu.Lock()
+		snap := seatHealth
+		seatHealthMu.Unlock()
+
+		allOK := true
+		var issues []string
+		for i := 0; i < 4; i++ {
+			if !snap[i].Available {
+				allOK = false
+				name := personalities[i].Name
+				if name == "" {
+					name = fmt.Sprintf("Seat %d", i+1)
+				}
+				issues = append(issues, fmt.Sprintf("P%d %s (%s): %s", i+1, name, snap[i].Label, snap[i].Status))
+			}
+		}
+		summary := ""
+		if checking {
+			summary = fmt.Sprintf("Checking 4 AI agents before %s...", friendlyRoundPhaseLabel(phase, round))
+		} else if allOK {
+			summary = fmt.Sprintf("All 4 AI agents available for %s.", friendlyRoundPhaseLabel(phase, round))
+		} else {
+			summary = "Agent availability issue detected: " + strings.Join(issues, "; ")
+		}
+		emit("agent_status", map[string]any{
+			"phase":        phase,
+			"round":        round,
+			"checking":     checking,
+			"allAvailable": allOK,
+			"summary":      summary,
+			"seats":        snap[:],
+		})
+	}
+
+	checkRoundAvailability := func(phase string, round int) {
+		if !hasAvailChecker {
+			return
+		}
+		emitAgentStatus(phase, round, true)
+		checked := availChecker.CheckSeats(ctx, seats, false)
+		seatHealthMu.Lock()
+		for i := 0; i < 4; i++ {
+			prev := seatHealth[i]
+			next := checked[i]
+			// Preserve hard credit/auth failures detected during live turns if the provider's
+			// zero-token metadata endpoint does not report billing exhaustion.
+			if next.Available && (prev.Status == AgentStatusOutOfCredit || prev.Status == AgentStatusAuthError) {
+				next.Status = prev.Status
+				next.Available = false
+				next.Reason = prev.Reason
+			}
+			seatHealth[i] = next
+		}
+		seatHealthMu.Unlock()
+		emitAgentStatus(phase, round, false)
+	}
+
+	recordTurnError := func(seatIdx int, phase string, round int, err error) (string, bool) {
+		if !hasAvailChecker || err == nil || seatIdx < 0 || seatIdx >= 4 {
+			return "", false
+		}
+		status, reason := availChecker.ClassifyError(err)
+		if status == AgentStatusAvailable {
+			return "", false
+		}
+		// Only classify genuine provider/credit/auth/rate-limit/availability failures (not JSON parse typos).
+		lower := strings.ToLower(err.Error())
+		if strings.Contains(lower, "parse ") || strings.Contains(lower, "json object") {
+			return "", false
+		}
+		seatHealthMu.Lock()
+		seatHealth[seatIdx].Status = status
+		seatHealth[seatIdx].Available = false
+		seatHealth[seatIdx].Reason = reason
+		seatHealth[seatIdx].CheckedAt = time.Now().Unix()
+		seatHealthMu.Unlock()
+		emitAgentStatus(phase, round, false)
+		hardStop := status == AgentStatusOutOfCredit || status == AgentStatusAuthError
+		return status, hardStop
+	}
+
+	recordTurnOK := func(seatIdx int, phase string, round int) {
+		if !hasAvailChecker || seatIdx < 0 || seatIdx >= 4 {
+			return
+		}
+		seatHealthMu.Lock()
+		wasDown := !seatHealth[seatIdx].Available
+		if wasDown {
+			seatHealth[seatIdx].Status = AgentStatusAvailable
+			seatHealth[seatIdx].Available = true
+			seatHealth[seatIdx].Reason = ""
+			seatHealth[seatIdx].CheckedAt = time.Now().Unix()
+		}
+		seatHealthMu.Unlock()
+		if wasDown {
+			emitAgentStatus(phase, round, false)
+		}
+	}
+
 	makeView := func(seatIdx int, round int, pendingAsker int, pendingPrompt string) SeatView {
 		cp := make([]PublicMessage, len(transcript))
 		copy(cp, transcript)
@@ -421,8 +537,12 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 	// 2. Questions phase: 5 rounds x 4 seats (Ask + Answer).
 	for r := 1; r <= QuestionRounds; r++ {
 		emit("phase_changed", map[string]any{"phase": "questions", "round": r})
+		checkRoundAvailability("questions", r)
 		for s := 0; s < 4; s++ {
-			qMove, fbReason, err := e.askWithRetry(ctx, checkCallCap, makeView(s, r, -1, ""))
+			qMove, fbReason, err := e.askWithRetry(ctx, checkCallCap, makeView(s, r, -1, ""),
+				func(turnErr error) (string, bool) { return recordTurnError(s, "questions", r, turnErr) },
+				func() { recordTurnOK(s, "questions", r) },
+			)
 			if err != nil {
 				return nil, abortMatch("LLM", err)
 			}
@@ -448,7 +568,10 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 
 			// Answer from target seat
 			target := qMove.Target
-			aMove, fbReason, err := e.answerWithRetry(ctx, checkCallCap, makeView(target, r, s, qMove.Text))
+			aMove, fbReason, err := e.answerWithRetry(ctx, checkCallCap, makeView(target, r, s, qMove.Text),
+				func(turnErr error) (string, bool) { return recordTurnError(target, "questions", r, turnErr) },
+				func() { recordTurnOK(target, "questions", r) },
+			)
 			if err != nil {
 				return nil, abortMatch("LLM", err)
 			}
@@ -477,10 +600,14 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 	// 3. Discussion (3 rounds, rotating start seat) + Independent Parallel Suspicion Polls.
 	for r := 1; r <= DiscussionRounds; r++ {
 		emit("phase_changed", map[string]any{"phase": "discussion", "round": r})
+		checkRoundAvailability("discussion", r)
 		startSeat := (r - 1) % 4
 		for turn := 0; turn < 4; turn++ {
 			s := (startSeat + turn) % 4
-			dMove, fbReason, err := e.discussWithRetry(ctx, checkCallCap, makeView(s, r, -1, ""))
+			dMove, fbReason, err := e.discussWithRetry(ctx, checkCallCap, makeView(s, r, -1, ""),
+				func(turnErr error) (string, bool) { return recordTurnError(s, "discussion", r, turnErr) },
+				func() { recordTurnOK(s, "discussion", r) },
+			)
 			if err != nil {
 				return nil, abortMatch("LLM", err)
 			}
@@ -517,7 +644,10 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				pm, fb, err := e.pollWithRetry(ctx, checkCallCap, v)
+				pm, fb, err := e.pollWithRetry(ctx, checkCallCap, v,
+					func(turnErr error) (string, bool) { return recordTurnError(s, "polling", r, turnErr) },
+					func() { recordTurnOK(s, "polling", r) },
+				)
 				if err != nil {
 					pErrMu.Lock()
 					if pollErr == nil {
@@ -583,6 +713,7 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 
 	// 4. Independent parallel voting.
 	emit("phase_changed", map[string]any{"phase": "voting"})
+	checkRoundAvailability("voting", DiscussionRounds)
 	var voteMoves [4]VoteMove
 	var voteFB [4]string
 	var vErr error
@@ -594,7 +725,10 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			vm, fb, err := e.voteWithRetry(ctx, checkCallCap, v)
+			vm, fb, err := e.voteWithRetry(ctx, checkCallCap, v,
+				func(turnErr error) (string, bool) { return recordTurnError(s, "voting", DiscussionRounds, turnErr) },
+				func() { recordTurnOK(s, "voting", DiscussionRounds) },
+			)
 			if err != nil {
 				vErrMu.Lock()
 				if vErr == nil {
@@ -718,14 +852,20 @@ func (e *Engine) RunMatch(parentCtx context.Context, req MatchRequest, onEvent f
 	}, nil
 }
 
-func (e *Engine) askWithRetry(ctx context.Context, capFn func() error, v SeatView) (AskMove, string, error) {
+type turnErrHook func(error) (status string, hardStop bool)
+
+func (e *Engine) askWithRetry(ctx context.Context, capFn func() error, v SeatView, onErr turnErrHook, onOK func()) (AskMove, string, error) {
 	retryHint := ""
+	lastStatus := ""
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := capFn(); err != nil {
 			return AskMove{}, "", err
 		}
 		m, err := e.provider.Ask(ctx, v, retryHint)
 		if err == nil {
+			if onOK != nil {
+				onOK()
+			}
 			txt := SanitizeText(m.Text, MaxTextRunes)
 			if txt != "" && m.Target >= 0 && m.Target < 4 && m.Target != v.SeatIdx {
 				return AskMove{
@@ -751,24 +891,40 @@ func (e *Engine) askWithRetry(ctx context.Context, capFn func() error, v SeatVie
 				"attempt", attempt+1,
 				"err", err,
 			)
+			if onErr != nil {
+				if st, hard := onErr(err); st != "" {
+					lastStatus = st
+					if hard {
+						break
+					}
+				}
+			}
 			retryHint = "Previous output failed to parse. Return strict JSON only with keys thought, target, text."
 		}
+	}
+	reason := "invalid_or_timeout_ask"
+	if lastStatus != "" {
+		reason = lastStatus + "_ask"
 	}
 	return AskMove{
 		Thought: "Lost my train of thought.",
 		Target:  randomOtherSeat(v.SeatIdx),
 		Text:    FallbackText,
-	}, "invalid_or_timeout_ask", nil
+	}, reason, nil
 }
 
-func (e *Engine) answerWithRetry(ctx context.Context, capFn func() error, v SeatView) (TextMove, string, error) {
+func (e *Engine) answerWithRetry(ctx context.Context, capFn func() error, v SeatView, onErr turnErrHook, onOK func()) (TextMove, string, error) {
 	retryHint := ""
+	lastStatus := ""
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := capFn(); err != nil {
 			return TextMove{}, "", err
 		}
 		m, err := e.provider.Answer(ctx, v, retryHint)
 		if err == nil {
+			if onOK != nil {
+				onOK()
+			}
 			txt := SanitizeText(m.Text, MaxTextRunes)
 			if txt != "" {
 				return TextMove{
@@ -793,20 +949,36 @@ func (e *Engine) answerWithRetry(ctx context.Context, capFn func() error, v Seat
 				"attempt", attempt+1,
 				"err", err,
 			)
+			if onErr != nil {
+				if st, hard := onErr(err); st != "" {
+					lastStatus = st
+					if hard {
+						break
+					}
+				}
+			}
 			retryHint = "Previous output failed to parse. Return strict JSON only with keys thought, text."
 		}
 	}
-	return TextMove{Thought: "Drawing a blank.", Text: FallbackText}, "invalid_or_timeout_answer", nil
+	reason := "invalid_or_timeout_answer"
+	if lastStatus != "" {
+		reason = lastStatus + "_answer"
+	}
+	return TextMove{Thought: "Drawing a blank.", Text: FallbackText}, reason, nil
 }
 
-func (e *Engine) discussWithRetry(ctx context.Context, capFn func() error, v SeatView) (TextMove, string, error) {
+func (e *Engine) discussWithRetry(ctx context.Context, capFn func() error, v SeatView, onErr turnErrHook, onOK func()) (TextMove, string, error) {
 	retryHint := ""
+	lastStatus := ""
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := capFn(); err != nil {
 			return TextMove{}, "", err
 		}
 		m, err := e.provider.Discuss(ctx, v, retryHint)
 		if err == nil {
+			if onOK != nil {
+				onOK()
+			}
 			txt := SanitizeText(m.Text, MaxTextRunes)
 			if txt != "" {
 				return TextMove{
@@ -831,20 +1003,36 @@ func (e *Engine) discussWithRetry(ctx context.Context, capFn func() error, v Sea
 				"attempt", attempt+1,
 				"err", err,
 			)
+			if onErr != nil {
+				if st, hard := onErr(err); st != "" {
+					lastStatus = st
+					if hard {
+						break
+					}
+				}
+			}
 			retryHint = "Previous output failed to parse. Return strict JSON only with keys thought, text."
 		}
 	}
-	return TextMove{Thought: "Quiet for this round.", Text: FallbackText}, "invalid_or_timeout_discuss", nil
+	reason := "invalid_or_timeout_discuss"
+	if lastStatus != "" {
+		reason = lastStatus + "_discuss"
+	}
+	return TextMove{Thought: "Quiet for this round.", Text: FallbackText}, reason, nil
 }
 
-func (e *Engine) pollWithRetry(ctx context.Context, capFn func() error, v SeatView) (PollMove, string, error) {
+func (e *Engine) pollWithRetry(ctx context.Context, capFn func() error, v SeatView, onErr turnErrHook, onOK func()) (PollMove, string, error) {
 	retryHint := ""
+	lastStatus := ""
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := capFn(); err != nil {
 			return PollMove{}, "", err
 		}
 		m, err := e.provider.Poll(ctx, v, retryHint)
 		if err == nil {
+			if onOK != nil {
+				onOK()
+			}
 			if m.Suspect >= 0 && m.Suspect < 4 && m.Suspect != v.SeatIdx && m.Confidence >= 1 && m.Confidence <= 5 {
 				return PollMove{
 					Thought:    SanitizeText(m.Thought, MaxThoughtRunes),
@@ -869,24 +1057,40 @@ func (e *Engine) pollWithRetry(ctx context.Context, capFn func() error, v SeatVi
 				"attempt", attempt+1,
 				"err", err,
 			)
+			if onErr != nil {
+				if st, hard := onErr(err); st != "" {
+					lastStatus = st
+					if hard {
+						break
+					}
+				}
+			}
 			retryHint = "Previous output failed to parse. Return strict JSON only with keys thought, suspect, confidence."
 		}
+	}
+	reason := "invalid_or_timeout_poll"
+	if lastStatus != "" {
+		reason = lastStatus + "_poll"
 	}
 	return PollMove{
 		Thought:    "Not sure who to suspect.",
 		Suspect:    randomOtherSeat(v.SeatIdx),
 		Confidence: 1,
-	}, "invalid_or_timeout_poll", nil
+	}, reason, nil
 }
 
-func (e *Engine) voteWithRetry(ctx context.Context, capFn func() error, v SeatView) (VoteMove, string, error) {
+func (e *Engine) voteWithRetry(ctx context.Context, capFn func() error, v SeatView, onErr turnErrHook, onOK func()) (VoteMove, string, error) {
 	retryHint := ""
+	lastStatus := ""
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := capFn(); err != nil {
 			return VoteMove{}, "", err
 		}
 		m, err := e.provider.Vote(ctx, v, retryHint)
 		if err == nil {
+			if onOK != nil {
+				onOK()
+			}
 			if m.Suspect >= 0 && m.Suspect < 4 && m.Suspect != v.SeatIdx {
 				return VoteMove{
 					Thought: SanitizeText(m.Thought, MaxThoughtRunes),
@@ -910,13 +1114,40 @@ func (e *Engine) voteWithRetry(ctx context.Context, capFn func() error, v SeatVi
 				"attempt", attempt+1,
 				"err", err,
 			)
+			if onErr != nil {
+				if st, hard := onErr(err); st != "" {
+					lastStatus = st
+					if hard {
+						break
+					}
+				}
+			}
 			retryHint = "Previous output failed to parse. Return strict JSON only with keys thought, suspect."
 		}
+	}
+	reason := "invalid_or_timeout_vote"
+	if lastStatus != "" {
+		reason = lastStatus + "_vote"
 	}
 	return VoteMove{
 		Thought: "Taking a wild guess.",
 		Suspect: randomOtherSeat(v.SeatIdx),
-	}, "invalid_or_timeout_vote", nil
+	}, reason, nil
+}
+
+func friendlyRoundPhaseLabel(phase string, round int) string {
+	switch phase {
+	case "questions":
+		return fmt.Sprintf("Questions Round %d", round)
+	case "discussion":
+		return fmt.Sprintf("Discussion Round %d", round)
+	case "polling":
+		return fmt.Sprintf("Suspicion Poll %d", round)
+	case "voting":
+		return "Final Vote"
+	default:
+		return "the round"
+	}
 }
 
 func (e *Engine) pickScenario(forcedID string) content.Scenario {

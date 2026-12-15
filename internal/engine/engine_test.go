@@ -561,6 +561,115 @@ func (d *deadlineWaitAskChain) Ask(ctx context.Context, _ string, _, _ int, _ st
 	return chain.TxResult{}, ctx.Err()
 }
 
+type creditFailingProvider struct {
+	*stubAgentProvider
+	checkCalls int
+	failSeat   int
+}
+
+func (p *creditFailingProvider) Ask(ctx context.Context, v SeatView, retryHint string) (AskMove, error) {
+	if v.SeatIdx == p.failSeat && v.Round >= 2 {
+		return AskMove{}, errors.New("llm HTTP 402 (openai/gpt-4o-mini): insufficient_quota")
+	}
+	return p.stubAgentProvider.Ask(ctx, v, retryHint)
+}
+
+func (p *creditFailingProvider) CheckSeats(_ context.Context, seats [4]SeatAssignment, _ bool) [4]SeatAvailability {
+	p.checkCalls++
+	var out [4]SeatAvailability
+	for i := 0; i < 4; i++ {
+		out[i] = SeatAvailability{
+			SeatIdx:   i,
+			AgentID:   seats[i].AgentID,
+			Label:     seats[i].Label,
+			Provider:  seats[i].Provider,
+			ModelID:   seats[i].ModelSlug,
+			Source:    seats[i].Source,
+			Status:    AgentStatusAvailable,
+			Available: true,
+		}
+	}
+	return out
+}
+
+func (p *creditFailingProvider) ClassifyError(err error) (string, string) {
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "402") {
+		return AgentStatusOutOfCredit, "Out of credits on provider."
+	}
+	return AgentStatusUnavailable, "Unavailable."
+}
+
+func TestEnginePreRoundChecksAndMidMatchCreditAlert(t *testing.T) {
+	bundle, err := content.Load()
+	if err != nil {
+		t.Fatalf("load content: %v", err)
+	}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	mc := newMockChain()
+	prov := &creditFailingProvider{
+		stubAgentProvider: newStubAgentProvider(),
+		failSeat:          2,
+	}
+	eng := New(bundle, mc, st, prov, 160, 2*time.Minute, nil)
+
+	var streamed []Event
+	outcome, err := eng.RunMatch(context.Background(), MatchRequest{
+		MatchID:        "preround-credit-test-01",
+		Mode:           ModeKnowing,
+		SeatAgentIDs:   [4]string{bundle.Roster[0].ID, bundle.Roster[1].ID, bundle.Roster[2].ID, bundle.Roster[3].ID},
+		ForcedImposter: 1,
+	}, func(ev Event) {
+		streamed = append(streamed, ev)
+	})
+	if err != nil {
+		t.Fatalf("RunMatch failed: %v", err)
+	}
+	if outcome == nil {
+		t.Fatalf("expected settled outcome")
+	}
+
+	// Pre-round check runs before 5 question rounds + 3 discussion rounds + 1 voting = 9 calls.
+	if prov.checkCalls != 9 {
+		t.Fatalf("expected 9 pre-round availability checks, got %d", prov.checkCalls)
+	}
+
+	sawOutOfCreditStatus := false
+	sawOutOfCreditFallback := false
+	for _, ev := range streamed {
+		if ev.Type == "agent_status" {
+			var p struct {
+				AllAvailable bool               `json:"allAvailable"`
+				Seats        []SeatAvailability `json:"seats"`
+			}
+			_ = json.Unmarshal(ev.Payload, &p)
+			if !p.AllAvailable && len(p.Seats) == 4 && p.Seats[2].Status == AgentStatusOutOfCredit {
+				sawOutOfCreditStatus = true
+			}
+		}
+		if ev.Type == "fallback" {
+			var fb struct {
+				Seat   int    `json:"seat"`
+				Reason string `json:"reason"`
+			}
+			_ = json.Unmarshal(ev.Payload, &fb)
+			if fb.Seat == 2 && strings.HasPrefix(fb.Reason, "out_of_credit") {
+				sawOutOfCreditFallback = true
+			}
+		}
+	}
+	if !sawOutOfCreditStatus {
+		t.Fatalf("expected agent_status SSE event flagging seat 2 as out_of_credit")
+	}
+	if !sawOutOfCreditFallback {
+		t.Fatalf("expected fallback SSE event with out_of_credit reason for seat 2")
+	}
+}
+
 func containsSubstr(haystack, needle string) bool {
 	return len(needle) > 0 && len(haystack) >= len(needle) && func() bool {
 		for i := 0; i <= len(haystack)-len(needle); i++ {
