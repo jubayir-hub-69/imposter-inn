@@ -132,10 +132,12 @@ function ModelTable({
                 className={unranked ? 'row-dimmed' : ''}
                 title={tooltip}
               >
-                <td data-label="Rank">{unranked ? 'Unranked' : `#${idx + 1}`}</td>
-                <td data-label="Model">
-                  <span className="board-model-name">{row.modelLabel}</span>
+                <td data-label="Rank" className="chalk-cell-rank">
+                  {unranked ? 'Unranked' : `#${idx + 1}`}
                 </td>
+                <th scope="row" data-label="Model" className="chalk-row-head">
+                  <span className="board-model-name">{row.modelLabel}</span>
+                </th>
                 <td data-label="Source">
                   <span
                     className={`source-pill ${isBYOK ? 'source-pill-byok' : 'source-pill-house'}`}
@@ -323,8 +325,10 @@ export function LeaderboardScreen({
                                 className={unranked ? 'row-dimmed' : ''}
                                 title={tip}
                               >
-                                <td data-label="Rank">{unranked ? 'Unranked' : `#${idx + 1}`}</td>
-                                <td data-label="Personality">
+                                <td data-label="Rank" className="chalk-cell-rank">
+                                  {unranked ? 'Unranked' : `#${idx + 1}`}
+                                </td>
+                                <th scope="row" data-label="Personality" className="chalk-row-head">
                                   <div className="table-agent-cell">
                                     <CharacterAvatar
                                       personalityId={p.id}
@@ -334,7 +338,7 @@ export function LeaderboardScreen({
                                     />
                                     <span>{p.name}</span>
                                   </div>
-                                </td>
+                                </th>
                                 <td data-label="Games">
                                   {p.games}
                                   {unranked ? ' (<5)' : ''}

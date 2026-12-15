@@ -39,8 +39,7 @@ export function CharacterAvatar({
     <div
       className={`char-avatar-frame char-expr-${effectiveExpr} ${faceDown ? 'char-facedown' : ''} ${className}`}
       style={{
-        width: size,
-        height: size,
+        ['--char-size' as string]: `${size}px`,
         ['--char-accent' as string]: meta.accentColor,
       }}
     >

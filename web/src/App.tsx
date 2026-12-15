@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { HomeScreen } from './components/HomeScreen';
 import { MatchScreen } from './components/MatchScreen';
 import { LeaderboardScreen } from './components/LeaderboardScreen';
@@ -97,6 +97,14 @@ function hydrateSeatsFromPrefs(
 export function App() {
   const [screen, setScreen] = useState<ScreenName>('home');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [navWide, setNavWide] = useState(false);
+  const [fallbackMenuOpen, setFallbackMenuOpen] = useState(false);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const headerInnerRef = useRef<HTMLDivElement | null>(null);
+  const navMenuRef = useRef<HTMLUListElement | null>(null);
+  const lastCollapsedWidthRef = useRef(0);
+  const supportsNativePopover =
+    typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
 
   // Independent House Provider state (defaults to Groq; affects ONLY house seats, never BYOK!)
   const [houseProvider, setHouseProvider] = useState<HouseProviderId>('groq');
@@ -298,15 +306,104 @@ export function App() {
     document.title = names[screen];
   }, [screen, activeMatchTitle]);
 
+  const closeMobileMenu = useCallback(() => {
+    setFallbackMenuOpen(false);
+    const menu = navMenuRef.current;
+    if (menu && supportsNativePopover && menu.matches(':popover-open')) {
+      try {
+        menu.hidePopover();
+      } catch {
+        // Ignore if popover attribute was already removed for wide layout
+      }
+    }
+  }, [supportsNativePopover]);
+
+  // Adaptive single-tree navbar measurement per modern-web-guidance `navbar`:
+  // Collapses into a native popover only when the inline row doesn't fit,
+  // remeasuring on width growth / font / label changes via ResizeObserver.
+  useEffect(() => {
+    if (screen === 'match') return;
+    const header = headerRef.current;
+    const inner = headerInnerRef.current;
+    const menu = navMenuRef.current;
+    if (!header || !inner || !menu) return;
+
+    let rafId = 0;
+
+    const measureLayout = (force = false) => {
+      const currentWidth = header.clientWidth;
+      const isCurrentlyWide = header.classList.contains('is-wide');
+      // Avoid layout thrash: while collapsed, only remeasure when width grows (or on initial/label changes).
+      if (!force && !isCurrentlyWide && currentWidth <= lastCollapsedWidthRef.current) {
+        return;
+      }
+
+      const wasPopoverOpen = supportsNativePopover && menu.hasAttribute('popover') && menu.matches(':popover-open');
+      header.classList.add('is-measuring', 'is-wide');
+      if (supportsNativePopover) {
+        menu.removeAttribute('popover');
+      }
+
+      const fitsInline = inner.scrollWidth <= inner.clientWidth + 1;
+
+      if (fitsInline) {
+        setNavWide(true);
+        setFallbackMenuOpen(false);
+        lastCollapsedWidthRef.current = 0;
+      } else {
+        header.classList.remove('is-wide');
+        if (supportsNativePopover) {
+          menu.setAttribute('popover', 'auto');
+          if (wasPopoverOpen) {
+            try {
+              menu.showPopover();
+            } catch {
+              // Ignore if detached
+            }
+          }
+        }
+        setNavWide(false);
+        lastCollapsedWidthRef.current = currentWidth;
+      }
+
+      window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        header.classList.remove('is-measuring');
+      });
+    };
+
+    measureLayout(true);
+
+    const ro = new ResizeObserver(() => {
+      measureLayout(false);
+    });
+    ro.observe(header);
+    ro.observe(menu);
+
+    let fontsActive = true;
+    if (document.fonts && document.fonts.ready) {
+      void document.fonts.ready.then(() => {
+        if (fontsActive) measureLayout(true);
+      });
+    }
+
+    return () => {
+      fontsActive = false;
+      window.cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [screen, walletAuth.authenticated, walletAuth.walletAddress, walletBusy, supportsNativePopover]);
+
   const navigateTo = useCallback(
     (next: ScreenName) => {
+      closeMobileMenu();
       setReplayError(null);
       setScreen(next);
       if (next === 'home' || next === 'leaderboard' || next === 'replays') {
         void refreshBoardAndReplays();
       }
     },
-    [refreshBoardAndReplays],
+    [closeMobileMenu, refreshBoardAndReplays],
   );
 
   const handleConnectWallet = useCallback(async () => {
@@ -612,80 +709,134 @@ export function App() {
   return (
     <div className="app-shell">
       {screen !== 'match' && (
-        <nav className="tavern-nav" aria-label="Main navigation">
-          <button
-            type="button"
-            className="nav-brand"
-            onClick={() => navigateTo('home')}
-          >
-            <TavernLanternSvg size={22} />
-            <span>IMPOSTER INN</span>
-          </button>
-
-          <div className="nav-links">
-            {(
-              [
-                ['home', 'Tavern'],
-                ['leaderboard', 'Leaderboard'],
-                ['replays', 'Replays'],
-                ['about', 'About'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                className={`nav-link-btn ${screen === key ? 'nav-link-active' : ''}`}
-                aria-current={screen === key ? 'page' : undefined}
-                onClick={() => navigateTo(key)}
-              >
-                {label}
-              </button>
-            ))}
-
+        <header
+          ref={headerRef}
+          className={`site-header tavern-nav ${navWide ? 'is-wide' : ''}`}
+        >
+          <div ref={headerInnerRef} className="header-inner">
             <button
               type="button"
-              className="nav-link-btn nav-settings-btn"
-              onClick={() => setSettingsOpen(true)}
+              className="nav-brand"
+              onClick={() => navigateTo('home')}
             >
-              Settings
+              <TavernLanternSvg size={22} />
+              <span>IMPOSTER INN</span>
             </button>
 
-            {walletAuth.authenticated ? (
-              <div className="nav-wallet-group">
-                <span className="nav-wallet-pill" title={walletAuth.walletAddress}>
-                  Adena: {shortGnoAddress(walletAuth.walletAddress)}
-                </span>
+            <div className="nav-right-cluster">
+              <nav className="site-nav" aria-label="Main navigation">
                 <button
                   type="button"
-                  className="nav-link-btn nav-wallet-logout"
-                  disabled={walletBusy}
-                  onClick={() => void handleDisconnectWallet()}
+                  className="nav-menu-btn"
+                  aria-controls="tavern-nav-menu"
+                  aria-expanded={supportsNativePopover || navWide ? undefined : fallbackMenuOpen}
+                  popoverTarget={supportsNativePopover ? 'tavern-nav-menu' : undefined}
+                  popoverTargetAction={supportsNativePopover ? 'toggle' : undefined}
+                  onClick={
+                    supportsNativePopover
+                      ? undefined
+                      : () => setFallbackMenuOpen((open) => !open)
+                  }
                 >
-                  Disconnect
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="16"
+                    height="16"
+                    aria-hidden="true"
+                    shapeRendering="crispEdges"
+                  >
+                    <rect x="2" y="3" width="12" height="2" fill="currentColor" />
+                    <rect x="2" y="7" width="12" height="2" fill="currentColor" />
+                    <rect x="2" y="11" width="12" height="2" fill="currentColor" />
+                  </svg>
+                  <span>Menu</span>
                 </button>
-              </div>
-            ) : (
+
+                <ul
+                  id="tavern-nav-menu"
+                  ref={navMenuRef}
+                  className={`nav-links site-menu ${!supportsNativePopover && fallbackMenuOpen ? 'menu-fallback-open' : ''}`}
+                >
+                  {(
+                    [
+                      ['home', 'Tavern'],
+                      ['leaderboard', 'Leaderboard'],
+                      ['replays', 'Replays'],
+                      ['about', 'About'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <li key={key}>
+                      <button
+                        type="button"
+                        className={`nav-link-btn ${screen === key ? 'nav-link-active' : ''}`}
+                        aria-current={screen === key ? 'page' : undefined}
+                        onClick={() => navigateTo(key)}
+                      >
+                        {label}
+                      </button>
+                    </li>
+                  ))}
+
+                  <li>
+                    <button
+                      type="button"
+                      className="nav-link-btn nav-settings-btn"
+                      onClick={() => {
+                        closeMobileMenu();
+                        setSettingsOpen(true);
+                      }}
+                    >
+                      Settings
+                    </button>
+                  </li>
+
+                  <li className="nav-wallet-item">
+                    {walletAuth.authenticated ? (
+                      <div className="nav-wallet-group">
+                        <span className="nav-wallet-pill" title={walletAuth.walletAddress}>
+                          Adena: {shortGnoAddress(walletAuth.walletAddress)}
+                        </span>
+                        <button
+                          type="button"
+                          className="nav-link-btn nav-wallet-logout"
+                          disabled={walletBusy}
+                          onClick={() => {
+                            closeMobileMenu();
+                            void handleDisconnectWallet();
+                          }}
+                        >
+                          Disconnect
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="nav-link-btn nav-wallet-btn"
+                        disabled={walletBusy}
+                        onClick={() => {
+                          closeMobileMenu();
+                          void handleConnectWallet();
+                        }}
+                      >
+                        {walletBusy ? 'Signing...' : 'Connect Adena'}
+                      </button>
+                    )}
+                  </li>
+                </ul>
+              </nav>
+
               <button
                 type="button"
-                className="nav-link-btn nav-wallet-btn"
-                disabled={walletBusy}
-                onClick={() => void handleConnectWallet()}
+                className="btn-tavern-icon nav-sound-btn"
+                onClick={handleToggleMute}
+                aria-label={muted ? 'Unmute sound effects' : 'Mute sound effects'}
+                title={muted ? 'Sound OFF' : 'Sound ON'}
               >
-                {walletBusy ? 'Signing...' : 'Connect Adena'}
+                <SoundToggleIcon muted={muted} size={16} />
               </button>
-            )}
-
-            <button
-              type="button"
-              className="btn-tavern-icon"
-              onClick={handleToggleMute}
-              aria-label={muted ? 'Unmute sound effects' : 'Mute sound effects'}
-              title={muted ? 'Sound OFF' : 'Sound ON'}
-            >
-              <SoundToggleIcon muted={muted} size={16} />
-            </button>
+            </div>
           </div>
-        </nav>
+        </header>
       )}
 
       {screen !== 'match' && walletNotice && (

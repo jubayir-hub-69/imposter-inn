@@ -43,6 +43,9 @@ export function RevealOverlay({
     setStage(0);
     setLandedVotes(0);
     tavernAudio.playDrumroll();
+    if (window.innerWidth <= 800) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }, [reveal?.commit, settled?.tableUrl]);
 
   useEffect(() => {
