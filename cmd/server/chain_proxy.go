@@ -20,8 +20,9 @@ import (
 )
 
 var (
-	_ engine.ChainBackend   = (*liveChainProxy)(nil)
-	_ api.ChainQueryBackend = (*liveChainProxy)(nil)
+	_ engine.ChainBackend                                        = (*liveChainProxy)(nil)
+	_ api.ChainQueryBackend                                      = (*liveChainProxy)(nil)
+	_ interface{ Render(context.Context, string) (string, error) } = (*liveChainProxy)(nil)
 )
 
 // liveChainProxy wraps the live *chain.Client so the HTTP server can start
@@ -302,6 +303,13 @@ func (p *liveChainProxy) TxExplorerURL(txHash string) string {
 func (p *liveChainProxy) EvalJSON(ctx context.Context, expr string) (string, error) {
 	if c := p.get(); c != nil {
 		return c.EvalJSON(ctx, expr)
+	}
+	return "", p.unavailableErr()
+}
+
+func (p *liveChainProxy) Render(ctx context.Context, subpath string) (string, error) {
+	if c := p.get(); c != nil {
+		return c.Render(ctx, subpath)
 	}
 	return "", p.unavailableErr()
 }
