@@ -436,12 +436,26 @@ func TestGroqReasoningEffortTokenBudgetAndJSONFormatFallback(t *testing.T) {
 			})
 		case "allam-2-7b":
 			if req.ResponseFormat != nil {
-				http.Error(w, `{"error":{"code":"json_validate_failed","message":"Failed to generate JSON"}}`, http.StatusBadRequest)
+				http.Error(w, "expected allam-2-7b to skip response_format initially", http.StatusBadRequest)
+				return
+			}
+			if req.MaxTokens > 160 {
+				http.Error(w, "expected allam-2-7b max_tokens to be capped at 160", http.StatusBadRequest)
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"choices": []map[string]any{
 					{"message": map[string]any{"content": "Here you go: {\"thought\":\"Recovered without strict json_object\",\"text\":\"Sounds tropical!\"}"}},
+				},
+			})
+		case "strict-json-fail-model":
+			if req.ResponseFormat != nil {
+				http.Error(w, `{"error":{"code":"json_validate_failed","message":"Failed to generate JSON"}}`, http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": `{"thought":"Retried cleanly","text":"Sweet aroma!"}`}},
 				},
 			})
 		case "empty-then-ok-model":
@@ -492,16 +506,25 @@ func TestGroqReasoningEffortTokenBudgetAndJSONFormatFallback(t *testing.T) {
 		t.Fatalf("qwen3.8-27b failed: mv=%+v err=%v", mv2, err)
 	}
 
-	// 3. allam-2-7b retries without response_format on json_validate_failed and extracts JSON.
+	// 3. allam-2-7b skips response_format initially with max_tokens capped at 160 (1 attempt).
 	v3 := sampleSeatView(false, "Mango", "")
 	v3.SeatIdx = 2
 	v3.Seats[2] = engine.SeatAssignment{Idx: 2, Source: "house", Provider: "groq", ModelSlug: "allam-2-7b", MaxTokens: 220}
 	mv3, err := client.Answer(context.Background(), v3, "")
 	if err != nil || mv3.Text != "Sounds tropical!" {
-		t.Fatalf("allam-2-7b json_validate_failed fallback failed: mv=%+v err=%v", mv3, err)
+		t.Fatalf("allam-2-7b direct extraction failed: mv=%+v err=%v", mv3, err)
 	}
 
-	// 4. Empty content with response_format triggers fallback retry without response_format.
+	// 4. Other models that hit json_validate_failed still retry once without response_format.
+	v3b := sampleSeatView(false, "Mango", "")
+	v3b.SeatIdx = 2
+	v3b.Seats[2] = engine.SeatAssignment{Idx: 2, Source: "house", Provider: "groq", ModelSlug: "strict-json-fail-model", MaxTokens: 220}
+	mv3b, err := client.Answer(context.Background(), v3b, "")
+	if err != nil || mv3b.Text != "Sweet aroma!" {
+		t.Fatalf("strict-json-fail-model fallback failed: mv=%+v err=%v", mv3b, err)
+	}
+
+	// 5. Empty content with response_format triggers fallback retry without response_format.
 	v4 := sampleSeatView(false, "Mango", "")
 	v4.SeatIdx = 3
 	v4.Seats[3] = engine.SeatAssignment{Idx: 3, Source: "house", Provider: "groq", ModelSlug: "empty-then-ok-model", MaxTokens: 220}
@@ -510,8 +533,8 @@ func TestGroqReasoningEffortTokenBudgetAndJSONFormatFallback(t *testing.T) {
 		t.Fatalf("empty content fallback failed: mv=%+v err=%v", mv4, err)
 	}
 
-	if len(gotReqs) != 7 {
-		t.Fatalf("expected 7 total HTTP attempts (1 + 2 + 2 + 2), got %d", len(gotReqs))
+	if len(gotReqs) != 8 {
+		t.Fatalf("expected 8 total HTTP attempts (1 + 2 + 1 + 2 + 2), got %d", len(gotReqs))
 	}
 }
 
@@ -554,12 +577,12 @@ func TestGroq429HonorsRetryAfterAndRecovers(t *testing.T) {
 		t.Fatalf("expected 2 attempts (429 then 200), got %d", attempts)
 	}
 
-	// Long Retry-After (> 6s) must fail fast without sleeping so a rate-limited seat cannot stall the match.
+	// Long Retry-After (> 24s) must fail fast without sleeping so a rate-limited seat cannot stall the match.
 	longHits := 0
 	longSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		longHits++
 		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = io.WriteString(w, `{"error":{"message":"Rate limit reached for model qwen/qwen3.8-27b. Please try again in 20s."}}`)
+		_, _ = io.WriteString(w, `{"error":{"message":"Rate limit reached for model qwen/qwen3.8-27b. Please try again in 35s."}}`)
 	}))
 	defer longSrv.Close()
 
@@ -579,6 +602,90 @@ func TestGroq429HonorsRetryAfterAndRecovers(t *testing.T) {
 		t.Fatalf("expected error on long 429 Retry-After")
 	}
 	if longHits != 1 || elapsed > 1*time.Second {
-		t.Fatalf("expected long 429 (>6s) to fail fast without waiting; hits=%d elapsed=%s", longHits, elapsed)
+		t.Fatalf("expected long 429 (>24s) to fail fast without waiting; hits=%d elapsed=%s", longHits, elapsed)
+	}
+}
+
+func TestResilientSeatIndexAndCompactPrompt(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		prompt := ""
+		if len(req.Messages) > 1 {
+			prompt = req.Messages[1].Content
+		}
+		switch {
+		case strings.Contains(prompt, "PHASE: Questions"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": `{"thought":"Probing seat 1","target":"Seat 1","text":"Does it need water?"}`}},
+				},
+			})
+		case strings.Contains(prompt, "PHASE: Private Suspicion Poll"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": `{"thought":"Vague clue","suspect":"2","confidence":"4"}`}},
+				},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": `{"thought":"Final call","suspect":"S1"}`}},
+				},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient(&config.Config{
+		HouseProvider:      "groq",
+		GroqAPIKey:         "test-key-flex-seat",
+		GroqBaseURL:        srv.URL,
+		LLMTimeoutSeconds:  5,
+		LLMMaxOutputTokens: 220,
+		LLMTemperature:     0.7,
+	}, nil, nil)
+
+	v := sampleSeatView(false, "Greenhouse", "")
+	v.SeatIdx = 3
+	v.Seats[3] = engine.SeatAssignment{Idx: 3, Source: "house", Provider: "groq", ModelSlug: "allam-2-7b", MaxTokens: 220}
+	v.Transcript = nil
+	for i := 0; i < 20; i++ {
+		v.Transcript = append(v.Transcript, engine.PublicMessage{
+			Kind:  "question",
+			Round: 1 + (i % 5),
+			From:  i % 4,
+			To:    (i + 1) % 4,
+			Text:  "Turn message",
+		})
+	}
+
+	// Verify compact transcript cap for allam-2-7b (12 msgs -> 8 omitted out of 20).
+	pAllam := BuildAskPrompt(v, "")
+	if !strings.Contains(pAllam, "(8 earlier Q&A messages omitted") {
+		t.Fatalf("expected allam-2-7b prompt to omit 8 of 20 messages, got:\n%s", pAllam)
+	}
+	vBig := v
+	vBig.Seats[3].ModelSlug = "openai/gpt-oss-120b"
+	pBig := BuildAskPrompt(vBig, "")
+	if strings.Contains(pBig, "earlier Q&A messages omitted") {
+		t.Fatalf("expected 120B model to retain all 20 transcript messages (cap 24)")
+	}
+
+	ask, err := client.Ask(context.Background(), v, "")
+	if err != nil || ask.Target != 1 {
+		t.Fatalf("expected Ask target 'Seat 1' -> 1, got %+v err=%v", ask, err)
+	}
+	poll, err := client.Poll(context.Background(), v, "")
+	if err != nil || poll.Suspect != 2 || poll.Confidence != 4 {
+		t.Fatalf("expected Poll suspect '2' conf '4', got %+v err=%v", poll, err)
+	}
+	vote, err := client.Vote(context.Background(), v, "")
+	if err != nil || vote.Suspect != 1 {
+		t.Fatalf("expected Vote suspect 'S1' -> 1, got %+v err=%v", vote, err)
 	}
 }

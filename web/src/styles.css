@@ -3507,6 +3507,181 @@ dialog.tavern-dialog::backdrop {
   }
 }
 
+/* Compact desktop layout for shorter laptop viewports (e.g. 1440x810, 1366x768)
+   so all 4 seats, the carved oak table, and narrator stay visible without vertical scrolling. */
+@media (min-width: 1025px) and (max-height: 920px) {
+  .match-topbar {
+    padding-block: 6px;
+    gap: 8px;
+  }
+  .match-heading {
+    font-size: 0.72rem;
+  }
+  .match-submeta {
+    font-size: 0.75rem;
+  }
+  .topbar-controls .btn-tavern-small,
+  .topbar-controls .onchain-badge,
+  .topbar-controls .btn-speed {
+    min-height: 32px;
+    padding-block: 4px;
+  }
+  .transcript-drawer {
+    max-height: calc(100dvh - 50px);
+  }
+  .tavern-stage {
+    padding: 8px 16px 10px;
+    gap: 6px;
+  }
+  .phase-banner-bar {
+    padding: 5px 14px;
+    gap: 8px;
+  }
+  .phase-banner-title {
+    font-size: 0.62rem;
+  }
+  .tavern-table-arena {
+    min-height: 0;
+    gap: 6px;
+  }
+  .seats-row {
+    gap: 12px;
+  }
+  .oak-table-band {
+    margin: -22px 0;
+  }
+  .oak-table-stage {
+    width: clamp(250px, 33dvh, 330px);
+  }
+  .center-secret-card {
+    padding: 6px 10px;
+  }
+  .center-card-value {
+    font-size: 0.68rem;
+  }
+  .center-card-sub {
+    font-size: 0.72rem;
+  }
+  .seat-slot {
+    padding: 8px 10px;
+    gap: 5px;
+  }
+  .seat-avatar-row {
+    gap: 10px;
+  }
+  .seat-slot .char-avatar-frame {
+    --char-size: clamp(60px, 8dvh, 72px);
+  }
+  .seat-meta {
+    gap: 3px;
+  }
+  .seat-nickname {
+    font-size: 0.96rem;
+  }
+  .personality-card {
+    height: 26px;
+  }
+  .thought-bubble,
+  .speech-bubble {
+    padding: 6px 9px;
+  }
+  .thought-bubble {
+    font-size: 0.8rem;
+  }
+  .bubble-text {
+    font-size: 0.85rem;
+    line-height: 1.32;
+  }
+  .narrator-ticker {
+    padding: 7px 14px;
+  }
+  .narrator-line {
+    font-size: 0.86rem;
+  }
+}
+
+@media (min-width: 1025px) and (max-height: 850px) {
+  .tavern-stage {
+    padding: 6px 14px 8px;
+    gap: 4px;
+  }
+  .phase-banner-bar {
+    padding: 4px 12px;
+  }
+  .tavern-table-arena {
+    gap: 4px;
+  }
+  .oak-table-band {
+    margin: -28px 0;
+  }
+  .oak-table-stage {
+    width: clamp(205px, 27dvh, 250px);
+  }
+  .oak-table-center {
+    width: 82%;
+  }
+  .center-secret-card {
+    padding: 5px 8px;
+  }
+  .center-card-tag {
+    font-size: 0.62rem;
+  }
+  .center-card-value {
+    font-size: 0.64rem;
+  }
+  .center-card-sub {
+    font-size: 0.68rem;
+  }
+  .seat-slot {
+    padding: 6px 9px;
+    gap: 4px;
+  }
+  .seat-slot .char-avatar-frame {
+    --char-size: 56px;
+  }
+  .seat-nickname {
+    font-size: 0.9rem;
+  }
+  .seat-model {
+    font-size: 0.74rem;
+  }
+  .personality-card {
+    height: 22px;
+  }
+  .card-face {
+    font-size: 0.72rem;
+    padding: 0 6px;
+  }
+  .suspicion-header {
+    font-size: 0.65rem;
+  }
+  .suspicion-track {
+    height: 6px;
+  }
+  .thought-bubble,
+  .speech-bubble {
+    padding: 4px 8px;
+  }
+  .bubble-tag {
+    font-size: 0.62rem;
+    margin-bottom: 1px;
+  }
+  .thought-bubble {
+    font-size: 0.76rem;
+    line-height: 1.25;
+  }
+  .bubble-text {
+    font-size: 0.8rem;
+    line-height: 1.26;
+  }
+  .narrator-ticker {
+    padding: 5px 14px;
+  }
+  .narrator-line {
+    font-size: 0.82rem;
+  }
+}
+
 @media (max-width: 800px) {
   .seats-builder-grid {
     grid-template-columns: minmax(0, 1fr);

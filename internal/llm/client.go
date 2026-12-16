@@ -273,11 +273,23 @@ func (c *Client) Ask(ctx context.Context, view engine.SeatView, retryHint string
 	if err != nil {
 		return engine.AskMove{}, err
 	}
-	var mv engine.AskMove
-	if err := json.Unmarshal([]byte(raw), &mv); err != nil {
+	var wire struct {
+		Thought string          `json:"thought"`
+		Target  json.RawMessage `json:"target"`
+		Text    string          `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(raw), &wire); err != nil {
 		return engine.AskMove{}, fmt.Errorf("parse ask json: %w", err)
 	}
-	return mv, nil
+	target, err := parseSeatIndex(wire.Target, view.Seats)
+	if err != nil {
+		return engine.AskMove{}, fmt.Errorf("parse ask target: %w", err)
+	}
+	return engine.AskMove{
+		Thought: wire.Thought,
+		Target:  target,
+		Text:    wire.Text,
+	}, nil
 }
 
 func (c *Client) Answer(ctx context.Context, view engine.SeatView, retryHint string) (engine.TextMove, error) {
@@ -309,11 +321,27 @@ func (c *Client) Poll(ctx context.Context, view engine.SeatView, retryHint strin
 	if err != nil {
 		return engine.PollMove{}, err
 	}
-	var mv engine.PollMove
-	if err := json.Unmarshal([]byte(raw), &mv); err != nil {
+	var wire struct {
+		Thought    string          `json:"thought"`
+		Suspect    json.RawMessage `json:"suspect"`
+		Confidence json.RawMessage `json:"confidence"`
+	}
+	if err := json.Unmarshal([]byte(raw), &wire); err != nil {
 		return engine.PollMove{}, fmt.Errorf("parse poll json: %w", err)
 	}
-	return mv, nil
+	suspect, err := parseSeatIndex(wire.Suspect, view.Seats)
+	if err != nil {
+		return engine.PollMove{}, fmt.Errorf("parse poll suspect: %w", err)
+	}
+	confidence, err := parseFlexInt(wire.Confidence)
+	if err != nil {
+		return engine.PollMove{}, fmt.Errorf("parse poll confidence: %w", err)
+	}
+	return engine.PollMove{
+		Thought:    wire.Thought,
+		Suspect:    suspect,
+		Confidence: confidence,
+	}, nil
 }
 
 func (c *Client) Vote(ctx context.Context, view engine.SeatView, retryHint string) (engine.VoteMove, error) {
@@ -321,11 +349,72 @@ func (c *Client) Vote(ctx context.Context, view engine.SeatView, retryHint strin
 	if err != nil {
 		return engine.VoteMove{}, err
 	}
-	var mv engine.VoteMove
-	if err := json.Unmarshal([]byte(raw), &mv); err != nil {
+	var wire struct {
+		Thought string          `json:"thought"`
+		Suspect json.RawMessage `json:"suspect"`
+	}
+	if err := json.Unmarshal([]byte(raw), &wire); err != nil {
 		return engine.VoteMove{}, fmt.Errorf("parse vote json: %w", err)
 	}
-	return mv, nil
+	suspect, err := parseSeatIndex(wire.Suspect, view.Seats)
+	if err != nil {
+		return engine.VoteMove{}, fmt.Errorf("parse vote suspect: %w", err)
+	}
+	return engine.VoteMove{
+		Thought: wire.Thought,
+		Suspect: suspect,
+	}, nil
+}
+
+var seatDigitRe = regexp.MustCompile(`(?i)\b(?:seat|s|p)?\s*([0-3])\b`)
+
+func parseFlexInt(raw json.RawMessage) (int, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return 0, fmt.Errorf("missing integer value")
+	}
+	var i int
+	if err := json.Unmarshal(raw, &i); err == nil {
+		return i, nil
+	}
+	var f float64
+	if err := json.Unmarshal(raw, &f); err == nil {
+		return int(f), nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		s = strings.TrimSpace(s)
+		if v, err := strconv.Atoi(s); err == nil {
+			return v, nil
+		}
+		if f, err := strconv.ParseFloat(s, 64); err == nil {
+			return int(f), nil
+		}
+	}
+	return 0, fmt.Errorf("invalid integer value %q", trimmed)
+}
+
+func parseSeatIndex(raw json.RawMessage, seats [4]engine.SeatAssignment) (int, error) {
+	if v, err := parseFlexInt(raw); err == nil {
+		return v, nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		clean := strings.TrimSpace(s)
+		lower := strings.ToLower(clean)
+		for _, seat := range seats {
+			nick := strings.ToLower(strings.TrimSpace(seat.Nickname))
+			if nick != "" && (lower == nick || strings.Contains(lower, nick)) {
+				return seat.Idx, nil
+			}
+		}
+		if m := seatDigitRe.FindStringSubmatch(clean); len(m) == 2 {
+			if v, err := strconv.Atoi(m[1]); err == nil {
+				return v, nil
+			}
+		}
+	}
+	return -1, fmt.Errorf("invalid seat index %q", strings.TrimSpace(string(raw)))
 }
 
 type chatMessage struct {
@@ -518,8 +607,8 @@ func (c *Client) invokeProvider(
 	if callTimeout <= 0 {
 		callTimeout = 25 * time.Second
 	}
-	// Allow headroom for 1 capped HTTP 429 Retry-After wait (<= 18s) on tight free-tier TPM models.
-	totalTimeout := callTimeout + 20*time.Second
+	// Allow headroom for 1 capped HTTP 429 Retry-After wait (<= 26s) on tight free-tier TPM models.
+	totalTimeout := callTimeout + 30*time.Second
 	callCtx, cancel := context.WithTimeout(ctx, totalTimeout)
 	defer cancel()
 
@@ -547,6 +636,8 @@ func (c *Client) invokeProvider(
 		//   reasoning_effort="low" and ensure max_tokens >= 600.
 		// - qwen/* has a tight 1000 OTPM free-tier limit (Groq counts requested max_tokens against
 		//   OTPM), so keep max_tokens at normal ~220 and request reasoning_effort="none".
+		// - allam-2-7b has a tight 6000 TPM / 4096 context ceiling; cap max_tokens to 160 so Groq
+		//   reserves fewer TPM tokens per turn (responses are <=200 chars text + <=160 chars thought).
 		if providerID == "groq" {
 			if isGroqGPTOSSModel(modelSlug) {
 				groqEffort = "low"
@@ -555,6 +646,8 @@ func (c *Client) invokeProvider(
 				}
 			} else if isGroqQwenModel(modelSlug) {
 				groqEffort = "none"
+			} else if isGroqAllamModel(modelSlug) && curMaxTok > 160 {
+				curMaxTok = 160
 			}
 		}
 
@@ -594,12 +687,12 @@ func (c *Client) invokeProvider(
 		return t, u, e
 	}
 
-	// Honor short HTTP 429 Retry-After windows (at most 1 retry when retryAfter <= 16s; total wait <= 18s)
-	// so tight free-tier TPM seats recover cleanly without burning minutes of match wall-clock time.
+	// Honor short HTTP 429 Retry-After windows (at most 1 retry when retryAfter <= 24s; total wait <= 26s)
+	// so tight 6,000 TPM free-tier seats (like Groq allam-2-7b) recover cleanly without triggering fallbacks.
 	const (
 		maxRateLimitRetries   = 1
-		maxAcceptableRetryHdr = 16 * time.Second
-		maxTotalRateLimitWait = 18 * time.Second
+		maxAcceptableRetryHdr = 24 * time.Second
+		maxTotalRateLimitWait = 26 * time.Second
 	)
 	var totalWaited time.Duration
 	for rlAttempt := 0; rlAttempt <= maxRateLimitRetries; rlAttempt++ {
@@ -706,18 +799,26 @@ func isGroqQwenModel(slug string) bool {
 	return strings.HasPrefix(s, "qwen/")
 }
 
+func isGroqAllamModel(slug string) bool {
+	s := strings.ToLower(strings.TrimSpace(slug))
+	return strings.Contains(s, "allam")
+}
+
 func isOpenRouterFreeSlug(slug string) bool {
 	s := strings.ToLower(strings.TrimSpace(slug))
 	return s == "openrouter/free" || strings.HasSuffix(s, ":free")
 }
 
-// skipResponseFormatInitially avoids burning an extra HTTP 400 retry against free-tier RPD
-// limits on OpenRouter models whose catalog does not advertise response_format support.
+// skipResponseFormatInitially avoids burning an extra HTTP 400 retry against free-tier TPM/RPD
+// limits on models that frequently reject strict response_format=json_object.
 func skipResponseFormatInitially(providerID, slug string) bool {
+	s := strings.ToLower(strings.TrimSpace(slug))
+	if providerID == "groq" && isGroqAllamModel(s) {
+		return true
+	}
 	if providerID != "openrouter" {
 		return false
 	}
-	s := strings.ToLower(strings.TrimSpace(slug))
 	return strings.HasPrefix(s, "nvidia/nemotron-3-ultra") ||
 		strings.HasPrefix(s, "nvidia/nemotron-3.5-lightning") ||
 		strings.HasPrefix(s, "nvidia/nemotron-3-nano")

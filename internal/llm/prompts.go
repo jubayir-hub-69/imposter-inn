@@ -61,7 +61,20 @@ func formatSeatsRoster(view engine.SeatView) string {
 	return b.String()
 }
 
-const maxPromptTranscriptMsgs = 24
+const (
+	maxPromptTranscriptMsgs        = 24
+	maxPromptTranscriptMsgsCompact = 12
+)
+
+func maxTranscriptMsgsForSeat(view engine.SeatView) int {
+	if view.SeatIdx >= 0 && view.SeatIdx < len(view.Seats) {
+		slug := strings.ToLower(strings.TrimSpace(view.Seats[view.SeatIdx].ModelSlug))
+		if strings.Contains(slug, "allam") {
+			return maxPromptTranscriptMsgsCompact
+		}
+	}
+	return maxPromptTranscriptMsgs
+}
 
 func formatQuotedTranscript(view engine.SeatView) string {
 	var b strings.Builder
@@ -72,8 +85,9 @@ func formatQuotedTranscript(view engine.SeatView) string {
 		return b.String()
 	}
 	msgs := view.Transcript
-	if len(msgs) > maxPromptTranscriptMsgs {
-		omitted := len(msgs) - maxPromptTranscriptMsgs
+	limit := maxTranscriptMsgsForSeat(view)
+	if len(msgs) > limit {
+		omitted := len(msgs) - limit
 		fmt.Fprintf(&b, "(%d earlier Q&A messages omitted for brevity; recent turns follow.)\n", omitted)
 		msgs = msgs[omitted:]
 	}
