@@ -496,6 +496,10 @@ func TestFriendlyAbortReasonInsufficientCoinsIsNotNetworkBusy(t *testing.T) {
 	if !strings.Contains(lower, "wallet") || !strings.Contains(lower, "deposit") {
 		t.Fatalf("expected wallet/deposit explanation in friendly abort reason, got %q", msg)
 	}
+	revMsg := FriendlyAbortReason("Reveal", "gnoland-1", raw)
+	if strings.Contains(strings.ToLower(revMsg), "could not open the table") || !strings.Contains(revMsg, "Reveal") {
+		t.Fatalf("expected step-specific Reveal wallet message, got %q", revMsg)
+	}
 }
 
 func TestEngineWallClockFloorAndDeadlineAbortReason(t *testing.T) {

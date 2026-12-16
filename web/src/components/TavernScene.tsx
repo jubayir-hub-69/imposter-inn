@@ -285,7 +285,7 @@ export function TavernScene({
 }: TavernSceneProps) {
   const showSpoilers = !detectiveMode || view.reveal !== null;
   const secretWord = view.secretWord || view.roles?.secret || view.reveal?.secret || '';
-  const activeChainId = (view.chainId || chainId || 'onyx-1').toUpperCase();
+  const activeChainId = (view.chainId || chainId || 'gnoland-1').toUpperCase();
   const activeChainStatus =
     view.chainStatus && view.chainStatus.state !== 'confirmed' && !view.abortedReason
       ? view.chainStatus

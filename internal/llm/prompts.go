@@ -61,6 +61,8 @@ func formatSeatsRoster(view engine.SeatView) string {
 	return b.String()
 }
 
+const maxPromptTranscriptMsgs = 24
+
 func formatQuotedTranscript(view engine.SeatView) string {
 	var b strings.Builder
 	b.WriteString(promptInjectionGuard)
@@ -69,17 +71,20 @@ func formatQuotedTranscript(view engine.SeatView) string {
 		b.WriteString("(No messages yet.)\n")
 		return b.String()
 	}
-	for _, m := range view.Transcript {
-		fromName := seatLabel(view, m.From)
+	msgs := view.Transcript
+	if len(msgs) > maxPromptTranscriptMsgs {
+		omitted := len(msgs) - maxPromptTranscriptMsgs
+		fmt.Fprintf(&b, "(%d earlier Q&A messages omitted for brevity; recent turns follow.)\n", omitted)
+		msgs = msgs[omitted:]
+	}
+	for _, m := range msgs {
 		switch m.Kind {
 		case "question":
-			toName := seatLabel(view, m.To)
-			fmt.Fprintf(&b, "- [R%d Q] Seat %d (%s) -> Seat %d (%s): %q\n", m.Round, m.From, fromName, m.To, toName, m.Text)
+			fmt.Fprintf(&b, "- [R%d Q] S%d->S%d: %q\n", m.Round, m.From, m.To, m.Text)
 		case "answer":
-			toName := seatLabel(view, m.To)
-			fmt.Fprintf(&b, "- [R%d A] Seat %d (%s) -> Seat %d (%s): %q\n", m.Round, m.From, fromName, m.To, toName, m.Text)
+			fmt.Fprintf(&b, "- [R%d A] S%d->S%d: %q\n", m.Round, m.From, m.To, m.Text)
 		default:
-			fmt.Fprintf(&b, "- [Discuss R%d] Seat %d (%s): %q\n", m.Round, m.From, fromName, m.Text)
+			fmt.Fprintf(&b, "- [D%d] S%d: %q\n", m.Round, m.From, m.Text)
 		}
 	}
 	return b.String()

@@ -155,7 +155,7 @@ export function reduceMatchEvents(
     mode: modeInitial,
     detective: detectiveOverride,
     realmPath: '',
-    chainId: 'onyx-1',
+    chainId: '',
     tableId: null,
     phase: 'created',
     round: 1,

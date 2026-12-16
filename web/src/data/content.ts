@@ -6,11 +6,11 @@ import type {
   PersonalityMeta,
 } from '../engine/types';
 
-export const ONYX_CHAIN_ID = 'onyx-1';
+export const ONYX_CHAIN_ID = 'gnoland-1';
 export const REALM_PATH =
   'gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn';
 export const REALM_URL =
-  'https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn';
+  'https://gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn';
 export const EXPLORER_BASE_URL = 'https://gnoscan.io';
 
 export const PERSONALITIES: PersonalityMeta[] = [

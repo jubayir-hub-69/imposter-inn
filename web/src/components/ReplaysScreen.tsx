@@ -127,8 +127,8 @@ export function ReplaysScreen({
 
                     <h2 className="replay-card-title">
                       {rep.tableId > 0
-                        ? `Table #${rep.tableId} (${rep.chainId || 'onyx-1'})`
-                        : `Aborted Table (${rep.chainId || 'onyx-1'})`}
+                        ? `Table #${rep.tableId} (${rep.chainId || 'gnoland-1'})`
+                        : `Aborted Table (${rep.chainId || 'gnoland-1'})`}
                     </h2>
                     <p className="replay-card-sub replay-abort-reason">
                       {formatFriendlyAbortReason(rep.abortReason)}

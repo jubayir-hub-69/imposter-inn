@@ -824,9 +824,15 @@ func isInsufficientFundsError(msg string) bool {
 // on-chain fees and storage deposits before starting a new match.
 func (c *Client) CheckMatchFunding(ctx context.Context) error {
 	const (
-		minDealerMatchUgnot = 2_500_000 // CreateTable + Reveal fees & storage deposit
-		minSeatMatchUgnot   = 1_000_000 // ~17 seat txs fees & storage deposit
+		minDealerMatchUgnot      = 4_800_000 // CreateTable (~1.45 GNOT) + Reveal (~2.5-3.2 GNOT) + gas
+		minDealerFirstMatchUgnot = 9_200_000 // First settled match also initializes AVL stats nodes (~7.5 GNOT Reveal)
+		minSeatMatchUgnot        = 1_650_000 // 17 seat txs fees & storage deposit (~1.45-1.56 GNOT measured)
 	)
+	dealerMin := int64(minDealerMatchUgnot)
+	if nextID, err := c.NextTableID(ctx); err == nil && nextID <= 2 {
+		// On a fresh realm (tables 1..2), first Reveal allocates initial AgentStats & PersonalityStats AVL nodes.
+		dealerMin = minDealerFirstMatchUgnot
+	}
 	check := func(q *signerQueue, minUgnot int64) error {
 		coins, err := c.queryBalanceWithRetry(ctx, "BalanceCheck", q.addr)
 		if err != nil {
@@ -840,7 +846,7 @@ func (c *Client) CheckMatchFunding(ctx context.Context) error {
 		}
 		return nil
 	}
-	if err := check(c.dealer, minDealerMatchUgnot); err != nil {
+	if err := check(c.dealer, dealerMin); err != nil {
 		return err
 	}
 	for i := 1; i <= 4; i++ {

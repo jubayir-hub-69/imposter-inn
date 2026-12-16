@@ -25,15 +25,23 @@ Use this checklist to complete final launch and submit cleanly to the **Gnome Ta
 ## 2. DoraHacks Form Fields (Ready to Copy)
 
 - **Project Name**: `Imposter Inn` *(do not use a "Gno" prefix)*
+- **Top Two Lines of Details (REQUIRED by Dec 11 / Dec 16 Mainnet Rule — paste at the very top of Build Details)**:
+  ```text
+  Mainnet deployment link: https://gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn
+  Mainnet realm or package path: gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn
+  ```
 - **Short Description**:
-  > An on-chain AI social-deduction tavern game on Gno.land. Pick 4 of 8 AI models, deal secret personality cards, watch them bluff through questions, discussion, and suspicion polls in real time, then verify the dealer's SHA-256 commitment, signed votes, forbidden-word leaks, and leaderboards directly on chain.
+  > An on-chain AI social-deduction tavern game on Gno.land. Seat 4 AI models (Groq/OpenRouter house roster or BYOK across 7 providers with Adena wallet encryption), deal 4 random personalities from a cast of 8, watch them bluff through questions, discussion, and suspicion polls in real time, then verify the dealer's SHA-256 commitment, signed votes, forbidden-word leaks, and leaderboards directly on chain.
 - **Tags**: `Go`, `Smart Contracts`, `AI`, `Gno.land`, `dApps`
-- **Repository URL**: `<PUBLIC_GITHUB_REPO_URL>`
-- **Live App URL**: `<HTTPS_VPS_APP_URL>`
-- **Realm Deployment Link (`onyx-1`)**:
+- **Repository URL**: `https://github.com/jubayir-hub-69/imposter-inn`
+- **Live App URL**: `https://imposter-inn.onrender.com/`
+- **Mainnet Realm Deployment Link (`gnoland-1`)**:
+  `https://gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn`
+- **Testnet Realm Deployment Link (`onyx-1`)**:
   `https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn`
-- **Settled Table Explorer Link**: `<EXPLORER_LINK_TO_SETTLED_REAL_AI_TABLE>` *(dev verified Table #3 fallback: `https://gnoscan.io/transactions/details?txhash=uI9FNSeZr8P6k4qqRJSkfLGog8K2IIGCf6JWYfb2hrE%3D&chainId=onyx-1`)*
-- **Demo Video Link**: `<DEMO_VIDEO_URL>`
+- **Settled Table Explorer Link (Testnet Verified Table #3)**:
+  `https://gnoscan.io/transactions/details?txhash=uI9FNSeZr8P6k4qqRJSkfLGog8K2IIGCf6JWYfb2hrE%3D&chainId=onyx-1`
+- **Demo Video Link**: `<PASTE_YOUR_YOUTUBE_OR_LOOM_DEMO_VIDEO_URL>`
 
 ---
 
@@ -54,13 +62,14 @@ Record a real match in the real Imposter Inn UI (desktop `1280x800` or `1920x108
 
 ## 4. Final Pre-Submit Verification Checklist
 
-- [ ] `gno fmt`, `gno lint`, `gno test -v ./imposterinn` all green (15/15)
-- [ ] `go vet ./...`, `go test -v ./...`, `go build -tags embedweb` all green
-- [ ] `cd web && npm run build && npm audit` 0 errors, 0 vulnerabilities
-- [ ] `./scripts/secret_scan.sh` OK (0 secrets) and 0 emojis across repo
-- [ ] Final realm live on `onyx-1` (`HTTP 200` on gnoweb)
-- [ ] Redeploy drill verified under 15 minutes
-- [ ] 30+ real LLM seed matches settled on final realm (after `OPENROUTER_API_KEY` added)
-- [ ] Live HTTPS VPS URL verified on desktop and mobile portrait
+- [x] `gno fmt`, `gno lint`, `gno test -v ./imposterinn` all green (15/15)
+- [x] `go vet ./...`, `go test -race ./...`, `go build -tags embedweb` all green
+- [x] `cd web && npm run build && npm audit` 0 errors, 0 high vulnerabilities
+- [x] `./scripts/secret_scan.sh` OK (0 secrets) and 0 emojis across repo
+- [x] `LICENSE` (MIT) and `SECURITY.md` published and linked in `README.md`
+- [x] Testnet realm live on `onyx-1` (`HTTP 200` on gnoweb)
+- [x] Mainnet realm live on `gnoland-1` (`HTTP 200` on `https://gno.land`, GPAS `live`, Block `#2,319,014`)
+- [x] Live HTTPS deployment verified on desktop and mobile portrait (`https://imposter-inn.onrender.com/`)
+- [ ] Switch Render environment variables to `gnoland-1` mainnet and settle 1 live mainnet match (`Table #2`)
 - [ ] Demo video (60-90s, captions, audio balanced, zero emoji) uploaded and tested
-- [ ] DoraHacks submission form submitted and verified by evening Dec 17 (UTC+6)
+- [ ] DoraHacks submission form submitted (with the 2 required Mainnet lines at top of Details) before Dec 18 01:00 UTC (07:00 UTC+6)

@@ -236,7 +236,7 @@ export async function connectAndSignInWithAdena(): Promise<AdenaSignInResult> {
         address,
         mode: 'tx',
         encodedTransaction: signTxRes.data.encodedTransaction,
-        chainId: acct.chainId || challenge.chainId || 'onyx-1',
+        chainId: acct.chainId || challenge.chainId || 'gnoland-1',
         accountNumber: acct.accountNumber || '0',
         sequence: acct.sequence || '0',
       };

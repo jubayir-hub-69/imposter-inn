@@ -160,5 +160,25 @@ Executed the mandatory Section 16 redeploy drill end-to-end on live `onyx-1` usi
 - **Supply-chain & hygiene checks**: `npm audit --audit-level=moderate` = `0 vulnerabilities`; `scripts/secret_scan.sh` = `OK (0 secrets)`; emoji scan = `0 hits`.
 - **Remaining post-API-key items**: Once `OPENROUTER_API_KEY` is added to `.env`, run 1-3 real LLM verification matches, deploy to production VPS via `deploy/VPS_SETUP.md`, run `scripts/seed_matches.sh --count 30`, record the 60-90s demo video, and submit to DoraHacks.
 
+---
+
+## Decision 9: Gno.land Mainnet (`gnoland-1`) Deployment, GPAS Approval & Measured Storage Economics (2026-12-16)
+
+Deployed `realm/imposterinn` permanently to **Gno.land Mainnet (`gnoland-1`)** using the exact same operator key (`g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp`) that deployed on `onyx-1`:
+
+- **Mainnet Package Path**: `gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn`
+- **Mainnet Gnoweb URL**: `https://gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn` (HTTP 200 & live `Render()` verified)
+- **Deploy Tx Hash**: `21k2lY0bu/T3l+rM6XnCIEFuoT4CE/4SUkfgiCQ1mdM=` | **Block Height**: `2319014` | **Gas Used**: `105,477,570` / `135,000,000` (`0.135 GNOT`)
+- **GPAS Approval (`https://gpas.gno.land/`)**: Verdict `passed` at `2026-12-16T05:09:43Z`, automatically enabled (`inert -> live`) after mainnet's 1-hour safety delay at `2026-12-16T06:09:43Z`. Exact storage deposit charged at enable: `7,531,300 ugnot` (`7.5313 GNOT`; total deploy cost `7.6663 GNOT`).
+- **Live Mainnet Gas & Storage Measurements (`Table #1` + `onyx-1` settled `StorageDepositEvent` cross-check)**:
+  - `CreateTable`: ~`1.45 GNOT` (storage deposit + gas).
+  - Seat moves (`agent1..agent4`, 68 txs across 5 Q&A rounds, 3 Discussion/Poll rounds, and 4 Final Votes): `1.36–1.56 GNOT` per seat (~`5.71 GNOT` total across 4 seats).
+  - First-ever `Reveal` on a fresh realm (initializes 4 `AgentStats` + 4 `PersonalityStats` AVL nodes): `~7.46 GNOT` (`74,572 bytes`); subsequent matches reuse AVL nodes and drop to `2.24–3.21 GNOT`.
+- **Hardening Fixes Shipped After Mainnet Run**:
+  1. Raised `CheckMatchFunding` thresholds (`internal/chain/client.go`) to `9.2 GNOT` on `dealer` for the first settled match (`4.8 GNOT` afterward) and `1.65 GNOT` per active seat (`agent1..agent4`) so matches never burn 69 txs and fail at `Reveal`.
+  2. Made `FriendlyAbortReason` step-aware for insufficient-coins errors (`internal/engine/engine.go`).
+  3. Compacted LLM prompt transcripts (`internal/llm/prompts.go`, capped at 24 recent turns with `S0->S1` labels, cutting prompt tokens by ~70%) and extended capped `Retry-After` tolerance (`internal/llm/client.go`, up to `16s`) to eliminate mid-match Groq free-tier TPM 429 fallbacks.
+
+
 
 

@@ -518,8 +518,8 @@ func (c *Client) invokeProvider(
 	if callTimeout <= 0 {
 		callTimeout = 25 * time.Second
 	}
-	// Allow headroom for at most 1 short capped HTTP 429 Retry-After wait (<= 8s).
-	totalTimeout := callTimeout + 10*time.Second
+	// Allow headroom for 1 capped HTTP 429 Retry-After wait (<= 18s) on tight free-tier TPM models.
+	totalTimeout := callTimeout + 20*time.Second
 	callCtx, cancel := context.WithTimeout(ctx, totalTimeout)
 	defer cancel()
 
@@ -594,12 +594,12 @@ func (c *Client) invokeProvider(
 		return t, u, e
 	}
 
-	// Honor short HTTP 429 Retry-After windows (at most 1 retry when retryAfter <= 6s; total wait <= 8s)
-	// so one rate-limited seat cannot burn minutes of match wall-clock time.
+	// Honor short HTTP 429 Retry-After windows (at most 1 retry when retryAfter <= 16s; total wait <= 18s)
+	// so tight free-tier TPM seats recover cleanly without burning minutes of match wall-clock time.
 	const (
 		maxRateLimitRetries   = 1
-		maxAcceptableRetryHdr = 6 * time.Second
-		maxTotalRateLimitWait = 8 * time.Second
+		maxAcceptableRetryHdr = 16 * time.Second
+		maxTotalRateLimitWait = 18 * time.Second
 	)
 	var totalWaited time.Duration
 	for rlAttempt := 0; rlAttempt <= maxRateLimitRetries; rlAttempt++ {

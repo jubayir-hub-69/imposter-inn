@@ -97,9 +97,9 @@ PY
   echo "$default_val"
 }
 
-CHAIN_ID="${GNO_CHAIN_ID:-$(read_env_var GNO_CHAIN_ID onyx-1)}"
-RPC_URL="${GNO_RPC_URL:-$(read_env_var GNO_RPC_URL https://rpc.onyx.testnets.gno.land:443)}"
-GNOWEB_URL="${GNO_GNOWEB_URL:-$(read_env_var GNO_GNOWEB_URL https://onyx.testnets.gno.land)}"
+CHAIN_ID="${GNO_CHAIN_ID:-$(read_env_var GNO_CHAIN_ID gnoland-1)}"
+RPC_URL="${GNO_RPC_URL:-$(read_env_var GNO_RPC_URL https://rpc.gno.land:443)}"
+GNOWEB_URL="${GNO_GNOWEB_URL:-$(read_env_var GNO_GNOWEB_URL https://gno.land)}"
 TARGET_PKG_PATH="${PKG_PATH_OVERRIDE:-$(read_env_var GNO_REALM_PATH)}"
 PORT_NUM="${PORT:-$(read_env_var PORT 8080)}"
 

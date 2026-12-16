@@ -1304,7 +1304,10 @@ func FriendlyAbortReason(step, chainID string, err error) string {
 	if strings.Contains(lower, "insufficient coins") ||
 		strings.Contains(lower, "insufficient funds") ||
 		strings.Contains(lower, "lockstoragedeposit") {
-		return fmt.Sprintf("Could not open the table because the %s house wallet needs more GNOT to cover the on-chain storage deposit. Please try again after the tavern wallet is refilled.", chainID)
+		if step == "" || step == "CreateTable" {
+			return fmt.Sprintf("Could not open the table because the %s house wallet needs more GNOT to cover the on-chain storage deposit. Please try again after the tavern wallet is refilled.", chainID)
+		}
+		return fmt.Sprintf("Could not complete %s because the %s house wallet needs more GNOT to cover the on-chain storage deposit. The partial match has been archived.", friendlyStepLabel(step), chainID)
 	}
 	if strings.Contains(lower, "out of gas") {
 		if step == "Reveal" {

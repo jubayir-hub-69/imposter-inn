@@ -18,9 +18,9 @@ if [ -f "$ROOT_DIR/.env" ]; then
   done < "$ROOT_DIR/.env"
 fi
 
-GNO_CHAIN_ID="${GNO_CHAIN_ID:-onyx-1}"
-GNO_RPC_URL="${GNO_RPC_URL:-https://rpc.onyx.testnets.gno.land:443}"
-GNO_MIN_BALANCE_UGNOT="${GNO_MIN_BALANCE_UGNOT:-5000000}"
+GNO_CHAIN_ID="${GNO_CHAIN_ID:-gnoland-1}"
+GNO_RPC_URL="${GNO_RPC_URL:-https://rpc.gno.land:443}"
+GNO_MIN_BALANCE_UGNOT="${GNO_MIN_BALANCE_UGNOT:-3000000}"
 ADDR_FILE="${ADDR_FILE:-$ROOT_DIR/scripts/testnet_addresses.json}"
 
 PYTHON_BIN="python3"
