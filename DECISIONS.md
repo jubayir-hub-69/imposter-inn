@@ -8,7 +8,7 @@ All differences between the initial build guide and live official Gno.land docum
 
 - **Target chain**: `onyx-1` (`https://rpc.onyx.testnets.gno.land:443`).
 - **Live binary version**: `v1.8.1-rc.1` (commit `296f29ac3`, identical commit to mainnet `v1.8.1`).
-- **Confirmed endpoints** (previously UNVERIFIED in Section 6.1 and Section 13):
+- **Confirmed endpoints** (verified live on `onyx-1`):
   - `GNO_GNOWEB_URL=https://onyx.testnets.gno.land` (verified 200 OK)
   - `GNO_INDEXER_URL=https://indexer.onyx.testnets.gno.land/graphql/query` (verified GraphQL query endpoint)
   - Automatic package approval dashboard: `https://gpas.onyx.testnets.gno.land`
@@ -150,7 +150,7 @@ Completed full security review of `realm/imposterinn/` against the Gno Security 
 
 ## Decision 8: Phase 4 Live Redeploy Drill & Supply-Chain Verification (2026-12-11)
 
-Executed the mandatory Section 16 redeploy drill end-to-end on live `onyx-1` using `scripts/deploy.sh` with a fresh operator address (`g17a7lqxppj65lf6nae9e8mju2cnqrwparnfxjrm`) and fresh realm path (`gno.land/r/g17a7lqxppj65lf6nae9e8mju2cnqrwparnfxjrm/imposterinn`):
+Executed the end-to-end redeploy drill on live `onyx-1` using `scripts/deploy.sh` with a fresh operator address (`g17a7lqxppj65lf6nae9e8mju2cnqrwparnfxjrm`) and fresh realm path (`gno.land/r/g17a7lqxppj65lf6nae9e8mju2cnqrwparnfxjrm/imposterinn`):
 
 - **Run #1 (fresh full build, tests, embedded binary, `addpkg`, GPAS `inert -> live`, `vm/qrender`, gnoweb HTTP 200, env update)**: **`68s` (1.13 minutes — target `< 15 minutes`)**.
   - Tx Hash: `pzUW2xvaVoMFqe/IBJgysPIZhNzRdKrFejVs49J5ZuE=` (Height `1778178`, Gas Used `105,477,446`).
@@ -158,7 +158,7 @@ Executed the mandatory Section 16 redeploy drill end-to-end on live `onyx-1` usi
 - **Run #2 (idempotency check against exact same path)**: **`20s`** — cleanly detected live realm (`skipping addpkg (idempotent)`), re-verified `vm/qrender` and gnoweb HTTP 200.
 - **Cross-platform note discovered & fixed during drill**: Upstream `tm2` `IOImpl.readLine()` strips only `\n` (not `\r`). `scripts/deploy.sh` pipes LF natively (standard Linux VPS) and falls back to CRLF on Windows Git Bash (`Windows_NT`) if a local keybase was encrypted via Windows text mode.
 - **Supply-chain & hygiene checks**: `npm audit --audit-level=moderate` = `0 vulnerabilities`; `scripts/secret_scan.sh` = `OK (0 secrets)`; emoji scan = `0 hits`.
-- **Remaining post-API-key items**: Once `OPENROUTER_API_KEY` is added to `.env`, run 1-3 real LLM verification matches, deploy to production VPS via `deploy/VPS_SETUP.md`, run `scripts/seed_matches.sh --count 30`, record the 60-90s demo video, and submit to DoraHacks.
+- **Post-drill production rollout**: Deployed live via `Dockerfile` on Render (`https://imposter-inn.onrender.com/`) and promoted to `gnoland-1` mainnet (see Decision 9 below).
 
 ---
 
