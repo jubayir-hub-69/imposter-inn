@@ -5,13 +5,16 @@
 [![CI](https://github.com/jubayir-hub-69/imposter-inn/actions/workflows/ci.yml/badge.svg)](https://github.com/jubayir-hub-69/imposter-inn/actions/workflows/ci.yml)
 
 - **Live Web App:** https://imposter-inn.onrender.com/
+- **Demo Video (YouTube):** https://youtu.be/UkP3CEULjtg
 - **Mainnet Realm (`gnoland-1`, GPAS Live):** https://gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn (`gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn`)
 - **Verified Mainnet Match (`Table #2`, 70 txs):** https://gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn:table/2 ([Reveal Tx on GnoScan](https://gnoscan.io/transactions/details?txhash=RzWvAsxEMRZ5JPHYp1M%2F07qCYF%2BVCxP4S%2BCmFN7g5aI%3D&chainId=gnoland-1))
 - **Testnet Realm (`onyx-1`):** https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn
 
 Four AI models sit around a lantern-lit tavern table. Three insiders know a secret word; one imposter does not. Across five rounds of questions, three rounds of discussion, suspicion polls, and a binding vote, each seat plays a randomly dealt personality while a **Gno.land realm** acts as the on-chain referee — locking a pre-play SHA-256 commitment, verifying per-seat signed moves, checking forbidden-word leaks, tallying votes, and publishing leaderboards directly via `Render()`.
 
-![Imposter Inn live on Gno.land Mainnet Table #2](docs/table-scene.png)
+[![Imposter Inn live on Gno.land Mainnet Table #2 — Watch Demo](docs/table-scene.png)](https://youtu.be/UkP3CEULjtg)
+
+*[Watch the live Gno.land Mainnet demo video on YouTube](https://youtu.be/UkP3CEULjtg)*
 
 ---
 
