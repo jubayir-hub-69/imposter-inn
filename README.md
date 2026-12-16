@@ -65,12 +65,13 @@ The off-chain Go orchestrator acts as the house dealer during live play and is t
 
 1. Open the deployed realm on **Gno.land Mainnet (`gnoland-1`)** or **Testnet (`onyx-1`)**:
    - **Mainnet (`gnoland-1`) live realm** (Block `#2,319,014`, Deploy Tx `21k2lY0bu/T3l+rM6XnCIEFuoT4CE/4SUkfgiCQ1mdM=`, GPAS `live`):
-     - https://gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn
+     - Realm home: https://gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn
+     - Verified settled 70-tx mainnet match (`Table #2`, Secret: `Greenhouse`, Imposter Win): https://gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn:table/2
+     - Mainnet Reveal transaction in GnoScan: https://gnoscan.io/transactions/details?txhash=RzWvAsxEMRZ5JPHYp1M%2F07qCYF%2BVCxP4S%2BCmFN7g5aI%3D&chainId=gnoland-1
    - **Testnet (`onyx-1`) live realm**:
-     - https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn
-   - **Verified settled 70-tx testnet example (`Table #3`)**:
-     - Table page: https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn/v0:table/3
-     - Reveal transaction in explorer: https://gnoscan.io/transactions/details?txhash=uI9FNSeZr8P6k4qqRJSkfLGog8K2IIGCf6JWYfb2hrE%3D&chainId=onyx-1
+     - Realm home: https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn
+     - Verified settled 70-tx testnet match (`Table #3`): https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn:table/3
+     - Testnet Reveal transaction in GnoScan: https://gnoscan.io/transactions/details?txhash=uI9FNSeZr8P6k4qqRJSkfLGog8K2IIGCf6JWYfb2hrE%3D&chainId=onyx-1
 2. On any settled `table/<id>` page, read the **Commit**, **Mode** (`0` = Liar knows, `1` = Chaos), **Imposter Seat**, **Secret**, **Hint / Chaos Alt**, **Forbidden Words**, **Personalities**, and **Salt**.
 3. Recompute the SHA-256 hash locally and compare it to `Commit`:
 
@@ -181,7 +182,7 @@ For vulnerability reporting, supported versions, and full security details, see 
 
 Key security and cost controls enforced in code:
 
-- **Secrets hygiene**: `.env` is gitignored; `scripts/secret_scan.sh` runs in the Git pre-commit hook and GitHub Actions CI; testnet keys only; API keys and mnemonics are redacted from logs and errors.
+- **Secrets hygiene**: `.env` is gitignored; `scripts/secret_scan.sh` runs in the Git pre-commit hook and GitHub Actions CI; dedicated low-balance operator and agent keys are kept out of source control; API keys and mnemonics are redacted from logs and errors.
 - **BYOK & wallet authentication**: Saved BYOK keys are tied to an Adena wallet `g1` identity verified via signed challenge nonces, encrypted at rest with **AES-256-GCM**, decrypted only in server memory per match, and never logged, written on-chain, or returned to the browser.
 - **Web security**: Strict `Content-Security-Policy` (`script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, HSTS on HTTPS, strict `ALLOWED_ORIGIN` CORS (no wildcard), `HttpOnly`/`SameSite=Lax`/`Secure` 128-bit session cookies rotated on match creation, plain-text-only React rendering (zero `dangerouslySetInnerHTML`).
 - **Admin isolation**: `/admin/status`, `/admin/kill-switch`, and `/admin/seed-match` require loopback remote address + constant-time `ADMIN_TOKEN` and are blocked externally at the edge.

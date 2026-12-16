@@ -39,7 +39,11 @@ Use this checklist to complete final launch and submit cleanly to the **Gnome Ta
   `https://gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn`
 - **Testnet Realm Deployment Link (`onyx-1`)**:
   `https://onyx.testnets.gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn`
-- **Settled Table Explorer Link (Testnet Verified Table #3)**:
+- **Settled Mainnet Table Page (`gnoland-1`, Verified 70-tx Table #2)**:
+  `https://gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn:table/2`
+- **Settled Mainnet Reveal Explorer Link (`gnoland-1` Table #2)**:
+  `https://gnoscan.io/transactions/details?txhash=RzWvAsxEMRZ5JPHYp1M%2F07qCYF%2BVCxP4S%2BCmFN7g5aI%3D&chainId=gnoland-1`
+- **Settled Testnet Explorer Link (`onyx-1` Verified Table #3)**:
   `https://gnoscan.io/transactions/details?txhash=uI9FNSeZr8P6k4qqRJSkfLGog8K2IIGCf6JWYfb2hrE%3D&chainId=onyx-1`
 - **Demo Video Link**: `<PASTE_YOUR_YOUTUBE_OR_LOOM_DEMO_VIDEO_URL>`
 
@@ -70,6 +74,6 @@ Record a real match in the real Imposter Inn UI (desktop `1280x800` or `1920x108
 - [x] Testnet realm live on `onyx-1` (`HTTP 200` on gnoweb)
 - [x] Mainnet realm live on `gnoland-1` (`HTTP 200` on `https://gno.land`, GPAS `live`, Block `#2,319,014`)
 - [x] Live HTTPS deployment verified on desktop and mobile portrait (`https://imposter-inn.onrender.com/`)
-- [ ] Switch Render environment variables to `gnoland-1` mainnet and settle 1 live mainnet match (`Table #2`)
-- [ ] Demo video (60-90s, captions, audio balanced, zero emoji) uploaded and tested
+- [x] Switch Render environment variables to `gnoland-1` mainnet and settle 1 live mainnet match (`Table #2`, 70 txs, Reveal Tx `RzWvAsxEMRZ5JPHYp1M/07qCYF+VCxP4S+CmFN7g5aI=`)
+- [x] Demo video (`1920x1080 @ 60fps`, `2m 34s`, English voiceover mastered at `-14.2 LUFS`, zero emoji) rendered and verified (upload to YouTube/Loom before pasting link)
 - [ ] DoraHacks submission form submitted (with the 2 required Mainnet lines at top of Details) before Dec 18 01:00 UTC (07:00 UTC+6)

@@ -153,6 +153,7 @@ type Server struct {
 	killSwitch        atomic.Bool
 	hub               *matchHub
 	boardCache        leaderboardCache
+	replayCache       onchainReplayCache
 	byokTestLimiter   byokRateBucket
 	seatCheckLimiter  byokRateBucket
 	walletAuthLimiter byokRateBucket
@@ -606,16 +607,24 @@ type createMatchPayload struct {
 }
 
 func (s *Server) suggestReplayID(ctx context.Context, mode string) string {
-	if s.store == nil {
-		return ""
+	if s.store != nil {
+		replays, err := s.store.ListReplaysByStatus(ctx, mode, "settled", 1)
+		if err == nil && len(replays) > 0 {
+			return replays[0].MatchID
+		}
+		replays, err = s.store.ListReplaysByStatus(ctx, "", "settled", 1)
+		if err == nil && len(replays) > 0 {
+			return replays[0].MatchID
+		}
 	}
-	replays, err := s.store.ListReplaysByStatus(ctx, mode, "settled", 1)
-	if err == nil && len(replays) > 0 {
-		return replays[0].MatchID
+	chainReplays := s.listOnChainReplays(ctx)
+	for _, r := range chainReplays {
+		if mode == "" || r.Mode == mode {
+			return r.MatchID
+		}
 	}
-	replays, err = s.store.ListReplaysByStatus(ctx, "", "settled", 1)
-	if err == nil && len(replays) > 0 {
-		return replays[0].MatchID
+	if len(chainReplays) > 0 {
+		return chainReplays[0].MatchID
 	}
 	return ""
 }
@@ -969,6 +978,7 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 			"total_gas_used", outcome.TotalGasUsed,
 		)
 		s.boardCache.invalidate()
+	s.replayCache.invalidate()
 		active.finish("settled")
 	}(seatConfigs)
 
@@ -1352,6 +1362,7 @@ func (s *Server) handleSetHouseProvider(w http.ResponseWriter, r *http.Request) 
 		_ = s.store.SetSetting(r.Context(), settingHouseProv, target)
 	}
 	s.boardCache.invalidate()
+	s.replayCache.invalidate()
 	s.logger.Info("house model provider switched", "house_provider", target)
 
 	houseReady := s.isActiveHouseReady()
@@ -1557,10 +1568,6 @@ func (s *Server) handleAbortMatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListReplays(w http.ResponseWriter, r *http.Request) {
-	if s.store == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"replays": []any{}})
-		return
-	}
 	mode := strings.TrimSpace(r.URL.Query().Get("mode"))
 	statusFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
 	switch statusFilter {
@@ -1574,41 +1581,57 @@ func (s *Server) handleListReplays(w http.ResponseWriter, r *http.Request) {
 			limit = parsed
 		}
 	}
-	records, err := s.store.ListReplaysByStatus(r.Context(), mode, statusFilter, limit)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to list replays"})
-		return
+	var records []store.MatchRecord
+	if s.store != nil {
+		var err error
+		records, err = s.store.ListReplaysByStatus(r.Context(), mode, statusFilter, limit)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to list replays"})
+			return
+		}
+	}
+	if statusFilter != "aborted" {
+		chainRecords := s.listOnChainReplays(r.Context())
+		records = mergeOnChainReplays(records, chainRecords, mode, statusFilter, limit)
+	}
+	if records == nil {
+		records = []store.MatchRecord{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"replays": records})
 }
 
 func (s *Server) handleGetReplay(w http.ResponseWriter, r *http.Request) {
-	if s.store == nil {
-		http.NotFound(w, r)
-		return
-	}
 	matchID := r.PathValue("id")
-	rec, err := s.store.GetMatch(r.Context(), matchID)
-	if err != nil {
-		http.NotFound(w, r)
+	if s.store != nil {
+		rec, err := s.store.GetMatch(r.Context(), matchID)
+		if err == nil {
+			if rec.Status != "settled" && rec.Status != "aborted" {
+				writeJSON(w, http.StatusConflict, map[string]any{"error": "replay available once match finishes"})
+				return
+			}
+			events, evErr := s.store.GetEvents(r.Context(), matchID, 0)
+			if evErr != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to load replay events"})
+				return
+			}
+			if events == nil {
+				events = []store.StoredEvent{}
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"match":  rec,
+				"events": events,
+			})
+			return
+		}
+	}
+	if rec, events, ok := s.getOnChainReplay(r.Context(), matchID); ok {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"match":  rec,
+			"events": events,
+		})
 		return
 	}
-	if rec.Status != "settled" && rec.Status != "aborted" {
-		writeJSON(w, http.StatusConflict, map[string]any{"error": "replay available once match finishes"})
-		return
-	}
-	events, err := s.store.GetEvents(r.Context(), matchID, 0)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to load replay events"})
-		return
-	}
-	if events == nil {
-		events = []store.StoredEvent{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"match":  rec,
-		"events": events,
-	})
+	http.NotFound(w, r)
 }
 
 func (s *Server) getLeaderboardCached(ctx context.Context) LeaderboardResponse {
@@ -1976,6 +1999,7 @@ func (s *Server) handleAdminSeedMatch(w http.ResponseWriter, r *http.Request) {
 			"total_gas_used", outcome.TotalGasUsed,
 		)
 		s.boardCache.invalidate()
+	s.replayCache.invalidate()
 		active.finish("settled")
 	}()
 
