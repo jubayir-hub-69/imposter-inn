@@ -117,7 +117,7 @@ echo "Env File:    $ENV_FILE"
 
 echo ""
 echo "[1/7] Running secret scan..."
-./scripts/secret_scan.sh
+bash ./scripts/secret_scan.sh
 
 echo ""
 echo "[2/7] Running Gno realm fmt, lint, and tests..."

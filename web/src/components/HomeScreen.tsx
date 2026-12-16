@@ -46,6 +46,7 @@ interface HomeScreenProps {
   loadingInitial: boolean;
   dealBlocked: { reason: string; replaySuggestion: string } | null;
   replayError: string | null;
+  loadingReplayKey?: string | null;
   isDealing: boolean;
   seatAvailability: (SeatAvailability | null)[];
   checkingSeats: boolean;
@@ -878,6 +879,7 @@ export function HomeScreen({
   loadingInitial,
   dealBlocked,
   replayError,
+  loadingReplayKey = null,
   isDealing,
   seatAvailability,
   checkingSeats,
@@ -1173,9 +1175,17 @@ export function HomeScreen({
                 <button
                   type="button"
                   className="btn-tavern-small"
+                  disabled={loadingReplayKey !== null}
+                  aria-busy={
+                    loadingReplayKey ===
+                    `${suggestedReplayId}:${detective ? 'det' : 'std'}`
+                  }
                   onClick={() => onWatchApiReplay(suggestedReplayId, detective)}
                 >
-                  Watch Replay
+                  {loadingReplayKey ===
+                  `${suggestedReplayId}:${detective ? 'det' : 'std'}`
+                    ? 'Loading...'
+                    : 'Watch Replay'}
                 </button>
               )}
             </div>
@@ -1326,16 +1336,20 @@ export function HomeScreen({
                     <button
                       type="button"
                       className="btn-tavern-primary"
+                      disabled={loadingReplayKey !== null}
+                      aria-busy={loadingReplayKey === `${rep.matchId}:std`}
                       onClick={() => onWatchApiReplay(rep.matchId, false)}
                     >
-                      Play
+                      {loadingReplayKey === `${rep.matchId}:std` ? 'Loading...' : 'Play'}
                     </button>
                     <button
                       type="button"
                       className="btn-tavern-small"
+                      disabled={loadingReplayKey !== null}
+                      aria-busy={loadingReplayKey === `${rep.matchId}:det`}
                       onClick={() => onWatchApiReplay(rep.matchId, true)}
                     >
-                      Detective
+                      {loadingReplayKey === `${rep.matchId}:det` ? 'Loading...' : 'Detective'}
                     </button>
                   </div>
                 </article>

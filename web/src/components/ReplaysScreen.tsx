@@ -10,6 +10,7 @@ interface ReplaysScreenProps {
   apiReplays: ApiReplaySummary[];
   loading: boolean;
   replayError: string | null;
+  loadingReplayKey?: string | null;
   onWatchApiReplay: (matchId: string, detective: boolean) => void;
   onDealLive: () => void;
 }
@@ -18,6 +19,7 @@ export function ReplaysScreen({
   apiReplays,
   loading,
   replayError,
+  loadingReplayKey = null,
   onWatchApiReplay,
   onDealLive,
 }: ReplaysScreenProps) {
@@ -138,9 +140,13 @@ export function ReplaysScreen({
                       <button
                         type="button"
                         className="btn-tavern-secondary"
+                        disabled={loadingReplayKey !== null}
+                        aria-busy={loadingReplayKey === `${rep.matchId}:std`}
                         onClick={() => onWatchApiReplay(rep.matchId, false)}
                       >
-                        Inspect Transcript
+                        {loadingReplayKey === `${rep.matchId}:std`
+                          ? 'Loading...'
+                          : 'Inspect Transcript'}
                       </button>
                     </div>
                   </article>
@@ -168,16 +174,22 @@ export function ReplaysScreen({
                     <button
                       type="button"
                       className="btn-tavern-primary"
+                      disabled={loadingReplayKey !== null}
+                      aria-busy={loadingReplayKey === `${rep.matchId}:std`}
                       onClick={() => onWatchApiReplay(rep.matchId, false)}
                     >
-                      Play Replay
+                      {loadingReplayKey === `${rep.matchId}:std` ? 'Loading...' : 'Play Replay'}
                     </button>
                     <button
                       type="button"
                       className="btn-tavern-secondary"
+                      disabled={loadingReplayKey !== null}
+                      aria-busy={loadingReplayKey === `${rep.matchId}:det`}
                       onClick={() => onWatchApiReplay(rep.matchId, true)}
                     >
-                      Detective Mode
+                      {loadingReplayKey === `${rep.matchId}:det`
+                        ? 'Loading...'
+                        : 'Detective Mode'}
                     </button>
                   </div>
                 </article>

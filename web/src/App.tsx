@@ -153,6 +153,8 @@ export function App() {
   const [loadingInitial, setLoadingInitial] = useState<boolean>(true);
   const [dealBlocked, setDealBlocked] = useState<{ reason: string; replaySuggestion: string } | null>(null);
   const [replayError, setReplayError] = useState<string | null>(null);
+  const [loadingReplayKey, setLoadingReplayKey] = useState<string | null>(null);
+  const loadingReplayRef = useRef(false);
   const [isDealing, setIsDealing] = useState(false);
   const [seatAvailability, setSeatAvailability] = useState<(SeatAvailability | null)[]>([
     null,
@@ -161,22 +163,38 @@ export function App() {
     null,
   ]);
   const [checkingSeats, setCheckingSeats] = useState(false);
+  const houseAvailCacheRef = useRef<Record<string, SeatAvailability>>({});
+  const seatCheckReqRef = useRef(0);
+  const seatsRef = useRef(seats);
+  seatsRef.current = seats;
+
+  const cacheHouseAvailability = useCallback((items: (SeatAvailability | null)[]) => {
+    for (const item of items) {
+      if (item && item.source === 'house' && item.agentId) {
+        houseAvailCacheRef.current[item.agentId] = item;
+      }
+    }
+  }, []);
 
   const runSeatAvailabilityCheck = useCallback(
     async (targetSeats: SeatSelection[], liveProbe = false) => {
       if (targetSeats.length !== 4) return;
+      const reqId = ++seatCheckReqRef.current;
       setCheckingSeats(true);
       const res = await checkSeatsAvailability(targetSeats, liveProbe);
+      if (reqId !== seatCheckReqRef.current) return;
       setCheckingSeats(false);
       if (res && res.seats.length === 4) {
+        cacheHouseAvailability(res.seats);
         setSeatAvailability(res.seats);
       }
     },
-    [],
+    [cacheHouseAvailability],
   );
 
   const applyHouseCatalog = useCallback(
     (nextProvider: HouseProviderId, nextModels: HouseModelOption[]) => {
+      houseAvailCacheRef.current = {};
       setHouseProvider(nextProvider);
       const validModels = nextModels.length > 0 ? nextModels : HOUSE_MODELS_BY_PROVIDER[nextProvider];
       setHouseModels(validModels);
@@ -557,16 +575,26 @@ export function App() {
   const handleUpdateSeat = useCallback(
     (seatIdx: number, next: SeatSelection) => {
       setDealBlocked(null);
-      setSeatAvailability((prev) => prev.map((item, i) => (i === seatIdx ? null : item)));
-      setSeats((prev) => {
-        const nextSeats = prev.map((s, i) => (i === seatIdx ? next : s));
-        if (walletAuth.authenticated) {
-          void savePlayerSeatPrefs(nextSeats);
-        }
-        return nextSeats;
-      });
+      const cachedHouse =
+        next.source === 'house' && next.agentId
+          ? houseAvailCacheRef.current[next.agentId] ?? null
+          : null;
+      setSeatAvailability((prev) =>
+        prev.map((item, i) =>
+          i === seatIdx ? (cachedHouse ? { ...cachedHouse, seat: seatIdx } : null) : item,
+        ),
+      );
+      const nextSeats = seatsRef.current.map((s, i) => (i === seatIdx ? next : s));
+      seatsRef.current = nextSeats;
+      setSeats(nextSeats);
+      if (walletAuth.authenticated) {
+        void savePlayerSeatPrefs(nextSeats);
+      }
+      if (next.source === 'house' && next.agentId && !cachedHouse) {
+        void runSeatAvailabilityCheck(nextSeats, false);
+      }
     },
-    [walletAuth.authenticated],
+    [walletAuth.authenticated, runSeatAvailabilityCheck],
   );
 
   const handleRandomFourHouse = useCallback(() => {
@@ -695,6 +723,7 @@ export function App() {
     }
 
     if (res.seats && res.seats.length === 4) {
+      cacheHouseAvailability(res.seats);
       setSeatAvailability(res.seats);
     }
     setDealBlocked({
@@ -703,39 +732,48 @@ export function App() {
     });
     setActiveLiveMatchId(undefined);
     setScreen('home');
-  }, [appConfig, mode, seats, detective]);
+  }, [appConfig, mode, seats, detective, cacheHouseAvailability]);
 
   const handleWatchApiReplay = useCallback(
     async (matchId: string, detectiveOverride?: boolean) => {
+      if (loadingReplayRef.current) return;
+      loadingReplayRef.current = true;
+      const key = `${matchId}:${detectiveOverride ? 'det' : 'std'}`;
+      setLoadingReplayKey(key);
       tavernAudio.unlock();
       tavernAudio.playBell();
       setReplayError(null);
-      const detail = await fetchApiReplayDetail(matchId);
-      if (!detail || !detail.match) {
-        setReplayError('Could not load recorded events for that match. Refresh and try again.');
-        return;
+      try {
+        const detail = await fetchApiReplayDetail(matchId);
+        if (!detail || !detail.match) {
+          setReplayError('Could not load recorded events for that match. Refresh and try again.');
+          return;
+        }
+        const events = Array.isArray(detail.events) ? detail.events : [];
+        const isAborted = detail.match.status === 'aborted';
+        if (events.length === 0 && !isAborted) {
+          setReplayError('Could not load recorded events for that match. Refresh and try again.');
+          return;
+        }
+        setActiveMatchMode(detail.match.mode);
+        setActiveMatchDetective(isAborted ? false : (detectiveOverride ?? false));
+        setActiveReplayStatus(detail.match.status);
+        setActiveReplayAbortReason(detail.match.abortReason);
+        setActiveLiveMatchId(undefined);
+        setActiveMatchTitle(
+          isAborted
+            ? detail.match.tableId > 0
+              ? `Table #${detail.match.tableId} (Aborted)`
+              : 'Aborted Match Archive'
+            : `On-Chain Table #${detail.match.tableId} Replay`,
+        );
+        setActiveEvents(events);
+        setMatchNonce((n) => n + 1);
+        setScreen('match');
+      } finally {
+        loadingReplayRef.current = false;
+        setLoadingReplayKey(null);
       }
-      const events = Array.isArray(detail.events) ? detail.events : [];
-      const isAborted = detail.match.status === 'aborted';
-      if (events.length === 0 && !isAborted) {
-        setReplayError('Could not load recorded events for that match. Refresh and try again.');
-        return;
-      }
-      setActiveMatchMode(detail.match.mode);
-      setActiveMatchDetective(isAborted ? false : (detectiveOverride ?? false));
-      setActiveReplayStatus(detail.match.status);
-      setActiveReplayAbortReason(detail.match.abortReason);
-      setActiveLiveMatchId(undefined);
-      setActiveMatchTitle(
-        isAborted
-          ? detail.match.tableId > 0
-            ? `Table #${detail.match.tableId} (Aborted)`
-            : 'Aborted Match Archive'
-          : `On-Chain Table #${detail.match.tableId} Replay`,
-      );
-      setActiveEvents(events);
-      setMatchNonce((n) => n + 1);
-      setScreen('match');
     },
     [],
   );
@@ -920,6 +958,7 @@ export function App() {
             loadingInitial={loadingInitial}
             dealBlocked={dealBlocked}
             replayError={replayError}
+            loadingReplayKey={loadingReplayKey}
             isDealing={isDealing}
             seatAvailability={seatAvailability}
             checkingSeats={checkingSeats}
@@ -991,6 +1030,7 @@ export function App() {
             apiReplays={apiReplays}
             loading={loadingInitial}
             replayError={replayError}
+            loadingReplayKey={loadingReplayKey}
             onWatchApiReplay={(id, det) => void handleWatchApiReplay(id, det)}
             onDealLive={() => navigateTo('home')}
           />
